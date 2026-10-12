@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "caddforge-gui"
+description = "FastAPI-based GUI server and web UI for CADDForge."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "caddforge-core>=0.21.0",
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "pydantic>=2.5",
+  "python-multipart>=0.0.26",
+  "pyyaml>=6.0",
+]
+dynamic = ["version"]
+authors = [
+  { name = "Manuel Sellner", email = "manuel.sellner@idorsia.com" },
+  { name = "Christoph Sager", email = "christoph.sager@idorsia.com" },
+]
+license = { text = "MIT" }
+
+[project.scripts]
+caddforge-gui = "caddforge_gui.app:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/caddforge_gui"]
+
+[tool.ruff]
+line-length = 100

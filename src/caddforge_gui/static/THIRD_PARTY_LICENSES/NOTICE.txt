@@ -1,0 +1,18 @@
+Third-party components in the CADDForge GUI
+==========================================
+
+The distributed JavaScript bundle includes React, React DOM, react-jsx-runtime,
+and Scheduler from React 18.3.1.
+
+Copyright (c) Facebook, Inc. and its affiliates.
+License: MIT; see React-MIT.txt in this directory.
+Source: https://github.com/facebook/react/tree/v18.3.1
+
+The Mol* viewer helper downloads Mol* 4.18.0 from jsDelivr at runtime.
+Those external assets are not embedded in this distribution.
+Source and upstream notices: https://github.com/molstar/molstar/tree/v4.18.0
+
+The CADDForge project licence applies to its own code. These components retain
+their upstream licences. Keep this notice and the licence text with redistributed
+frontend assets, including wheels and source distributions. When rebuilding the
+frontend, review the emitted dependencies and update their notices and versions.
