@@ -1,0 +1,8 @@
+{
+  "modules": [
+    "caddforge_gui"
+  ],
+  "tests": [
+    "tests"
+  ]
+}
