@@ -10,6 +10,24 @@ name: CI and PyPI release
 permissions:
   contents: read
 jobs:
+  frontend:
+    name: Check scientific workbench frontend
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm test
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - name: Verify committed frontend matches source
+        run: git diff --exit-code -- src/caddforge_gui/static
   build:
     name: Build and validate distributions
     runs-on: ubuntu-24.04
@@ -77,6 +95,7 @@ jobs:
     needs:
       - build
       - test
+      - frontend
     runs-on: ubuntu-24.04
     environment:
       name: pypi
