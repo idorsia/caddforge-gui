@@ -119,6 +119,8 @@ class Workbench:
         properties = schema.get("properties", {})
         groups = [asdict(group) for group in descriptor.groups]
         for group in groups:
+            if any(key not in properties for key in group["show_when"]):
+                raise ValueError("Unknown field in GUI group condition")
             for path in group["fields"]:
                 if path not in properties:
                     raise ValueError(f"Unknown GUI config field {descriptor.tool_id}:{path}")
@@ -162,6 +164,10 @@ class Workbench:
             "defaults": defaults,
             "groups": groups,
             "results": [asdict(view) for view in descriptor.results],
+            "result_actions": [
+                {"id": action.id, "title": action.title, "target_tool_id": action.target_tool_id}
+                for action in descriptor.result_actions
+            ],
             "editors": editors,
             "backends": list(descriptor.backends),
             "inputs": [asdict(port) for port in getattr(tool.plugin, "input_ports", ())],
@@ -221,15 +227,18 @@ class Workbench:
                 return job
         raise HTTPException(409, "Previous submission is uncertain; reconcile it before retrying")
 
-    def _preparation_failed(self, path: Path, record: dict[str, Any], error: JobPreparationError) -> None:
+    def _preparation_failed(
+        self, path: Path, record: dict[str, Any], error: JobPreparationError
+    ) -> None:
         """Record definite pre-submission failures separately from lost acknowledgements."""
         record.update(job_id=error.job.id, phase="preparation_failed", error=str(error))
         try:
             atomic_write_json(path, record)
         except OSError as persistence_error:
             raise HTTPException(
-                409, f"{error}. Unable to save the failure acknowledgement; reconcile this intent before retrying. "
-                f"Storage error: {persistence_error}"
+                409,
+                f"{error}. Unable to save the failure acknowledgement; reconcile this intent before retrying. "
+                f"Storage error: {persistence_error}",
             ) from persistence_error
 
     def restart(self, job: Job, key: str) -> Job:
@@ -437,6 +446,7 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
                     for key, value in asdict(descriptor).items()
                     if key
                     not in {
+                        "result_actions",
                         "analysis_adapter",
                         "config_preparer",
                         "job_preparer",

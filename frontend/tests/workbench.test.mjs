@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 // Exercise shipped TypeScript and React controls directly, without test-only copies.
-const bundle=await build({stdin:{contents:`export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
+const bundle=await build({stdin:{contents:`export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
 const entries=new Map();globalThis.window={__BASE_PATH__:'/caddforge'};
 globalThis.sessionStorage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value),removeItem:key=>entries.delete(key)};
 globalThis.localStorage=globalThis.sessionStorage;
@@ -35,6 +35,7 @@ function productionMolstar() {
   document:{createElement:()=>({}),addEventListener(){},removeEventListener(){}},
   setTimeout,clearTimeout,setInterval,clearInterval,URL,TextEncoder,TextDecoder,performance,fetch,AbortController});
  vm.runInContext(readFileSync('../src/caddforge_gui/static/vendor/molstar/molstar.js','utf8'),context);
+ context.molstar.TestUint8Array=vm.runInContext('Uint8Array',context);
  return context.molstar;
 }
 
@@ -210,4 +211,185 @@ test('cancel action follows all-descendant outcomes instead of presence of child
   assert.match(render(status,{PENDING:1}),/Cancel child tasks/);
  }
  for(const status of ['PENDING','RUNNING']) assert.match(render(status,{}),/Cancel job/);
+});
+
+test('actual PSF/XTC playback preserves bonds, atom order and frame changes',async()=>{
+ const molstar=productionMolstar(),lib=molstar.lib;
+ const plugin=new lib.plugin.PluginContext(lib.plugin.DefaultPluginSpec());await plugin.init();
+ try {
+  const model=await module.loadTrajectoryPreview(plugin,molstar,readFileSync('tests/fixtures/preview.psf','utf8'),new molstar.TestUint8Array(readFileSync('tests/fixtures/preview.xtc')),4,2);
+  assert.equal(model.obj.data.atomicHierarchy.atoms._rowCount,4);
+  assert.ok(Math.abs(model.obj.data.atomicConformation.x[1]-1)<.001);
+  await module.setTrajectoryFrame(plugin,model,1);
+  const updated=plugin.state.data.cells.get(model.ref).obj.data;
+  assert.ok(Math.abs(updated.atomicConformation.x[1]-2)<.001);
+  const structure=lib.structure.Structure.ofModel(updated);
+  assert.equal(structure.units.reduce((n,u)=>n+u.bonds.edgeCount,0),3);
+ } finally {plugin.dispose();}
+});
+
+test('conditional groups retain hidden values and require all exact conditions',()=>{
+ const draft={system_preparation_mode:'solvate',padding:1.2,prepared_box_margin:.4,barostat:'isotropic'};
+ const original=JSON.stringify(draft);
+ assert.equal(module.fieldGroupVisible({show_when:{system_preparation_mode:'prepared'}},draft),false);
+ assert.equal(module.fieldGroupVisible({show_when:{system_preparation_mode:'solvate',barostat:'isotropic'}},draft),true);
+ assert.equal(module.fieldGroupVisible({show_when:{system_preparation_mode:'solvate',barostat:'membrane'}},draft),false);
+ assert.equal(JSON.stringify(draft),original);
+});
+
+
+test('replica plot selection renders one group at a time',()=>{
+ const series=['first','second'].map(group=>({group,label:group,x_label:'Time',x_unit:'ns',y_label:'RMSD',y_unit:'Å',csv:'/data.csv',points:[[0,0,0],[1,1,0]]}));
+ const html=renderToStaticMarkup(createElement(module.SeriesResults,{series}));
+ assert.ok(html.includes('aria-label="Plot group"'));
+ assert.equal((html.match(/role="img"/g)||[]).length,1);
+ assert.ok(html.includes('aria-label="first;'));
+ assert.ok(!html.includes('aria-label="second;'));
+});
+
+
+test('trajectory chart titles omit repeated source identities, including legacy job labels',()=>{
+ const job='374e02db7b3d4739ba7a2775b1a0030b';
+ const series={group:job,label:`${job} · Potential energy`,x_label:'Time',x_unit:'ns',y_label:'Potential energy',y_unit:'kJ/mole',csv:'/data.csv',points:[[0,-10,0],[1,-9,0]]};
+ assert.equal(module.seriesPlotTitle(series),'Potential energy');
+ assert.equal(module.seriesPlotTitle({...series,group:undefined}),'Potential energy');
+ assert.equal(module.seriesPlotTitle({...series,label:'User-selected energy comparison'}),'User-selected energy comparison');
+ const html=renderToStaticMarkup(createElement(module.SeriesChart,{series}));
+ assert.ok(html.includes('>Potential energy</h3>'));
+ assert.ok(html.includes('title="'+series.label+'"'),'full source label remains available on hover');
+ assert.ok(html.includes('aria-label="Inspect Potential energy plot"'));
+ assert.ok(html.includes('aria-label="Expand Potential energy plot"'));
+ assert.ok(html.includes('aria-haspopup="dialog"'));
+ assert.ok(html.includes('aria-label="Download Potential energy CSV"'));
+});
+
+test('expanded charts reuse the recorded samples, units and restart segments in a wide dialog',()=>{
+ const series={label:'replica · RMSD',group:'replica',x_label:'Time',x_unit:'ns',y_label:'RMSD',y_unit:'Å',csv:'/data.csv',points:[[0,0,0],[1,1,0],[.5,2,1],[1.5,3,1]]};
+ const chart=renderToStaticMarkup(createElement(module.SeriesPlot,{series}));
+ const expanded=renderToStaticMarkup(createElement(module.ExpandedSeriesChart,{series,onClose(){},onDownload(){}}));
+ assert.ok(expanded.includes('class="modal plot-modal"'));
+ assert.ok(expanded.includes('role="dialog" aria-modal="true" aria-label="RMSD"'));
+ const svg=html=>html.match(/<svg class="series-plot"[\s\S]*?<\/svg>/)?.[0];
+ assert.ok(svg(chart));
+ assert.equal(svg(expanded),svg(chart),'large view uses precisely the same chart and sampled data');
+ assert.equal((chart.match(/<polyline/g)||[]).length,2,'restart segments remain separate');
+ assert.ok(expanded.includes('Time (ns)'));
+ assert.ok(expanded.includes('RMSD (Å)'));
+ assert.ok(expanded.includes('Download full CSV'));
+ assert.ok(expanded.includes('aria-label="Close dialog"'));
+});
+
+test('empty charts show an explicit message without invalid axis values',()=>{
+ const series={label:'RMSD',x_label:'Time',x_unit:'ns',y_label:'RMSD',y_unit:'Å',csv:'/data.csv',points:[]};
+ const html=renderToStaticMarkup(createElement(module.SeriesPlot,{series}));
+ assert.ok(html.includes('No finite samples'));
+ assert.ok(!/Infinity|NaN/.test(html));
+});
+
+test('inspection finds every recorded sample, including points without visible markers',()=>{
+ const samples=Array.from({length:4000},(_,i)=>[i,Math.sin(i/100),0]);
+ const geometry=module.seriesGeometry(samples);
+ assert.equal(geometry.points.length,4000);
+ assert.equal(geometry.paths.length,1);
+ for(const index of [0,1,1599,3999]){
+  assert.equal(module.nearestSeriesPoint(geometry,geometry.points[index]),index);
+  assert.equal(geometry.points[index].sample,samples[index],'original values are retained');
+ }
+ assert.equal(module.nearestSeriesPoint(geometry,{x:99,y:100}),null,'axis labels are outside the inspectable area');
+ assert.equal(module.nearestSeriesPoint(geometry,{x:400,y:246}),null);
+ assert.equal(module.nearestSeriesPoint(geometry,null),null);
+ assert.equal(module.nearestSeriesPoint(geometry,{x:NaN,y:100}),null);
+});
+
+test('inspection distinguishes overlapping segments, unsorted x-values and repeated coordinates',()=>{
+ const geometry=module.seriesGeometry([[0,0,0],[2,1,0],[1,2,0],[0,3,1],[2,4,1],[2,4,2]]);
+ assert.equal(geometry.multipleSegments,true);
+ assert.equal(geometry.paths.length,3,'each segment has a separate path');
+ assert.equal(module.nearestSeriesPoint(geometry,geometry.points[2]),2,'unsorted values are not searched as a sorted timeline');
+ assert.equal(module.nearestSeriesPoint(geometry,geometry.points[3]),3,'y-value resolves overlapping x-values');
+ assert.equal(module.nearestSeriesPoint(geometry,geometry.points[5]),4,'first sample wins an exact tie deterministically');
+ const pair=module.seriesGeometry([[0,0,0],[2,2,0]]);
+ assert.equal(module.nearestSeriesPoint(pair,{x:500,y:100}),1,'selects a recorded point rather than interpolating');
+ assert.deepEqual(pair.points[1].sample,[2,2,0]);
+ const repeats=module.seriesGeometry([[0,0,0],[1,1,1],[2,2,0]]);
+ assert.equal(repeats.paths.length,3,'a return to an earlier segment does not bridge the intervening segment');
+});
+
+test('single samples, constant axes and extreme finite ranges have inspectable geometry',()=>{
+ for(const samples of [[[8,-3,0]],[[8,-3,0],[8,-3,0]],[[-Number.MAX_VALUE,-Number.MAX_VALUE,0],[Number.MAX_VALUE,Number.MAX_VALUE,0]]]){
+  const geometry=module.seriesGeometry(samples);
+  assert.ok(geometry.points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)));
+  assert.equal(module.nearestSeriesPoint(geometry,geometry.points[0]),0);
+ }
+ const single=module.seriesGeometry([[8,-3,0]]).points[0];
+ assert.equal(single.x,(module.SERIES_BOUNDS.left+module.SERIES_BOUNDS.right)/2);
+ assert.equal(single.y,(module.SERIES_BOUNDS.top+module.SERIES_BOUNDS.bottom)/2);
+ assert.equal(module.seriesGeometry([]),null);
+ assert.equal(module.seriesGeometry([[NaN,2,0],[2,Infinity,0]]),null);
+});
+
+test('pointer conversion respects scaling, letterboxing, translation and rotated SVGs',()=>{
+ const geometry=module.seriesGeometry([[0,0,0],[1,1,0]]),point=geometry.points[1];
+ const scaled={getScreenCTM:()=>({inverse:()=>({a:.5,b:0,c:0,d:.5,e:-50,f:-120})})};
+ assert.deepEqual(module.clientToSeriesPosition(scaled,point.x*2+100,point.y*2+240),{x:point.x,y:point.y});
+ assert.equal(module.nearestSeriesPoint(geometry,module.clientToSeriesPosition(scaled,point.x*2+100,point.y*2+240)),1);
+ assert.equal(module.nearestSeriesPoint(geometry,module.clientToSeriesPosition(scaled,point.x*2+100,240)),null,'letterbox area is not part of the plot');
+ const rotated={getScreenCTM:()=>({inverse:()=>({a:0,b:-.5,c:.5,d:0,e:-50,f:250})})};
+ assert.deepEqual(module.clientToSeriesPosition(rotated,500-2*point.y,100+2*point.x),{x:point.x,y:point.y});
+ assert.equal(module.clientToSeriesPosition({getScreenCTM:()=>null},0,0),null);
+ assert.equal(module.clientToSeriesPosition({getScreenCTM(){throw new Error('Detached SVG')}},0,0),null);
+ assert.equal(module.clientToSeriesPosition({getScreenCTM:()=>({inverse:()=>({a:NaN,b:NaN,c:NaN,d:NaN,e:NaN,f:NaN})})},0,0),null);
+});
+
+test('keyboard inspection follows supplied sample order and stays within its bounds',()=>{
+ const index=module.seriesKeyboardIndex;
+ assert.equal(index('ArrowRight',null,4000),0);
+ assert.equal(index('ArrowLeft',null,4000),3999);
+ assert.equal(index('ArrowRight',3999,4000),3999);
+ assert.equal(index('ArrowLeft',0,4000),0);
+ assert.equal(index('ArrowRight',2,6),3);
+ assert.equal(index('ArrowLeft',2,6),1);
+ assert.equal(index('Home',20,4000),0);
+ assert.equal(index('End',20,4000),3999);
+ assert.equal(index('ArrowRight',null,1),0);
+ assert.equal(index('Home',null,0),null);
+ assert.equal(index('Tab',1,3),null,'unhandled focus navigation remains native');
+ assert.equal(index('Escape',1,3),null,'Escape remains available to the modal');
+});
+
+test('inspection preserves numeric precision, arbitrary axes, units and segment identity',()=>{
+ const series={label:'Ligand comparison',x_label:'Compound index',x_unit:'',y_label:'Score',y_unit:'kcal/mol',points:[[1e-9,-12.345678901234567,0],[1e12,2,2]],csv:'/scores.csv'};
+ const geometry=module.seriesGeometry(series.points);
+ assert.deepEqual(module.seriesPointDetails(series,geometry.points[0],true),['Compound index: 1e-9','Score: -12.345678901234567 kcal/mol','Segment 1']);
+ assert.deepEqual(module.seriesPointDetails(series,geometry.points[1],true),['Compound index: 1000000000000','Score: 2 kcal/mol','Segment 3']);
+ assert.equal(module.seriesPointDetails(series,geometry.points[0],false).length,2);
+ const html=renderToStaticMarkup(createElement(module.SeriesPlot,{series}));
+ assert.ok(html.includes('Compound index versus Score (kcal/mol)'));
+ assert.ok(!html.includes('restart'),'shared inspection assumes no scientific meaning for segments');
+});
+
+test('tooltip placement stays within wide, compact and resized chart containers',()=>{
+ for(const [width,height,tw,th] of [[760,320,240,110],[1440,650,240,110],[240,100,232,92]]){
+  for(const anchor of [{x:0,y:0},{x:width,y:0},{x:width,y:height},{x:0,y:height},{x:width/2,y:height/2}]){
+   const pos=module.seriesTooltipPosition(anchor,{width,height},{width:tw,height:th});
+   assert.ok(pos.left>=4&&pos.top>=4);
+   assert.ok(pos.left+tw<=width-4&&pos.top+th<=height-4);
+  }
+ }
+ const right=module.seriesTooltipPosition({x:750,y:250},{width:760,height:320},{width:200,height:100});
+ assert.ok(right.left<750-200,'tooltip flips to the left near the right edge');
+});
+
+test('shared chart inspection is focusable and does not nest interactive elements',()=>{
+ const series={label:'Metric',x_label:'Index',x_unit:'',y_label:'Value',y_unit:'',csv:'/data.csv',points:[[0,0,0],[1,1,0]]};
+ const html=renderToStaticMarkup(createElement(module.SeriesChart,{series}));
+ assert.match(html,/role="group" aria-roledescription="interactive plot"[^>]*tabindex="0"/);
+ assert.ok(html.includes('Use Left and Right arrow keys'));
+ assert.ok(html.includes('Click, press Enter or Space'));
+ assert.ok(html.includes('role="status" aria-live="polite" aria-atomic="true"'));
+ assert.ok(!html.includes('<button type="button" class="series-plot-trigger"'),'chart focus target is separate from expansion buttons');
+ const expanded=renderToStaticMarkup(createElement(module.ExpandedSeriesChart,{series,onClose(){},onDownload(){}}));
+ assert.ok(expanded.includes('Tap the plot to inspect a sample'));
+ assert.ok(expanded.includes('Sampled display'));
+ assert.ok(expanded.includes('Download full CSV'));
 });

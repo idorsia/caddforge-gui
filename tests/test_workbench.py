@@ -799,3 +799,53 @@ def test_task_action_counts_include_other_pages_mixed_legacy_and_nested_children
             assert next_page["status_counts"] == page["status_counts"]
 
     asyncio.run(run())
+
+
+def test_result_actions_build_drafts_without_compute_or_submission(host):
+    from caddforge.gui import GuiResultActionSpec
+    store, job, _ = analysis_fixture(host)
+    workbench = store.workbench
+    previous, extension = workbench.tools["demo/example"]
+    action = GuiResultActionSpec("analyze", "Analyze", "demo/example", lambda *args: {
+        "source": "exact-file", "threshold": 2, "backend": "slurm", "sbatch_options": ["--gres=gpu:1"],
+        "registry_path": "/other-registry", "run_directory": "/other-run"})
+    from dataclasses import replace
+    workbench.tools["demo/example"] = (replace(previous, result_actions=(action,)), extension)
+    page = store.page(job.id)
+    assert page["actions"] == [{"id":"analyze", "title":"Analyze", "target_tool_id":"demo/example"}]
+    router = create_analysis_router(store, lambda: None)
+    endpoint = next(route.endpoint for route in router.routes if route.path.endswith("/result-actions/{action_id}"))
+    before = set(workbench.config.runs_root.rglob("metadata.json"))
+    draft = endpoint(job.id, "analyze")
+    assert draft == {"tool_id":"demo/example", "config":{"source":"exact-file", "threshold":2}}
+    assert set(workbench.config.runs_root.rglob("metadata.json")) == before
+    with pytest.raises(HTTPException) as error:
+        endpoint(job.id, "missing")
+    assert error.value.status_code == 404
+
+
+def test_trajectory_and_series_resources_are_scoped_and_bounded(host):
+    from dataclasses import replace
+    store, job, pose = analysis_fixture(host)
+    previous, extension = store.workbench.tools["demo/example"]
+    source = {"kind":"metrics", "series":[{"label":"RMSD", "points":[[0,1,0]], "csv":str(pose)}],
+              "trajectories":[{"label":"replica", "topology":str(pose), "coordinates":str(pose),
+                               "atom_count":4,"coordinate_bytes":48,"frames":[{"source_frame":10,"time_ns":.1,"segment":0}]}]}
+    store.workbench.tools["demo/example"] = (replace(previous, analysis_adapter=lambda *args: source),extension)
+    page = store.page(job.id)
+    assert page["series"][0]["csv"].startswith(f"/api/v1/jobs/{job.id}/artifacts/")
+    assert page["trajectories"][0]["frames"][0]["source_frame"] == 10
+    source["trajectories"][0]["coordinate_bytes"] = 49
+    with pytest.raises(HTTPException) as error:
+        store.page(job.id)
+    assert error.value.status_code == 422
+    source["trajectories"][0]["coordinate_bytes"] = 48
+    source["trajectories"][0]["coordinates"] = str(Path(job.run_directory) / "../escape")
+    with pytest.raises(HTTPException) as error:
+        store.page(job.id)
+    assert error.value.status_code == 422
+    source["trajectories"] = []
+    source["series"][0]["points"] = [[0,1,0]] * 4001
+    with pytest.raises(HTTPException) as error:
+        store.page(job.id)
+    assert error.value.status_code == 422

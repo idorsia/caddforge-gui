@@ -3,36 +3,11 @@ import { withBase, authHeaders, downloadArtifact } from '../lib/api';
 import type { ResultRow } from '../lib/types';
 import { IconButton, Notice } from './WorkbenchUI';
 import { applyViewerTheme, createMolecularViewer } from '../lib/theme';
+import { loadMolstar } from '../lib/molstar';
 import { combineSceneStructures, parseSceneStructure } from '../lib/molecular';
 type Viewer = {
     plugin: any;
 };
-let library: Promise<any> | null = null;
-function loadMolstar(): Promise<any> {
-    const win = window as unknown as {
-        molstar?: any;
-    };
-    if (win.molstar?.Viewer)
-        return Promise.resolve(win.molstar);
-    if (library)
-        return library;
-    library = new Promise((resolve, reject) => {
-        let style = document.querySelector<HTMLLinkElement>('link[data-caddforge-molstar]');
-        if (!style) {
-            style = document.createElement('link');
-            style.rel = 'stylesheet';
-            style.href = withBase('/static/vendor/molstar/molstar.css');
-            style.dataset.caddforgeMolstar = 'true';
-            document.head.appendChild(style);
-        }
-        const script = document.createElement('script');
-        script.src = withBase('/static/vendor/molstar/molstar.js');
-        script.onload = () => win.molstar?.Viewer ? resolve(win.molstar) : reject(new Error('Molecular viewer did not initialize'));
-        script.onerror = () => { script.remove(); library = null; reject(new Error('Unable to load the bundled molecular viewer')); };
-        document.head.appendChild(script);
-    });
-    return library;
-}
 /** Serialized scene updates prevent a slow earlier pose replacing a newer choice. */
 export function MolecularViewer({ row }: {
     row: ResultRow | null;

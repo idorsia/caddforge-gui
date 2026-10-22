@@ -1,0 +1,42 @@
+PSF CHEQ EXT XPLOR
+
+         1 !NTITLE
+
+
+         4 !NATOM
+         1 SYS      1        ALA      N        C        0.000000       12.0108
+         2 SYS      1        ALA      CA       C        0.000000       12.0108
+         3 SYS      1        ALA      C        C        0.000000       12.0108
+         4 SYS      1        ALA      O        C        0.000000       12.0108
+
+         3 !NBOND: bonds
+         1         2         2         3         3         4
+
+         0 !NTHETA: angles
+
+
+         0 !NPHI: dihedrals
+
+
+         0 !NIMPHI: impropers
+
+
+         0 !NDON: donors
+
+
+         0 !NACC: acceptors
+
+
+         0 !NNB
+
+         0         0         0         0
+
+         1         0 !NGRP NST2
+         0         1         0
+
+         1 !MOLNT
+         1         1         1         1
+
+         0         0 !NUMLP NUMLPH
+
+         0 !NCRTERM: cross-terms

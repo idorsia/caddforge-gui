@@ -60,6 +60,7 @@ export type ToolDescriptor = ToolCard & {
         step: string;
         description: string;
         advanced: boolean;
+        show_when?: ConfigData;
     }>;
     inputs: Port[];
     outputs: Array<{
@@ -104,7 +105,15 @@ export type ResultRow = Record<string, unknown> & {
     };
     scene_error?: string;
 };
+export type TimeSeries = {group?: string; label: string; x_label: string; x_unit: string; y_label: string; y_unit: string; points: [number, number, number][]; csv: string};
+export type TrajectoryPreview = {label: string; topology: string; coordinates: string; atom_count: number; coordinate_bytes: number; frames: {source_frame: number; time_ns: number; segment: number}[]};
 export type Analysis = {
+    series?: TimeSeries[];
+    trajectories?: TrajectoryPreview[];
+    actions?: {id: string; title: string; target_tool_id: string}[];
+    related_analyses?: {job_id: string; title: string; status: string}[];
+    related_analyses_total?: number;
+    source_job_ids?: string[];
     kind: string;
     metrics: ConfigData;
     warnings: string[];

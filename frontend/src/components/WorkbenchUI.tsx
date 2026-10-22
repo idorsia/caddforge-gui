@@ -28,7 +28,8 @@ export function Empty({ title, children }: {
     title: string;
     children: React.ReactNode;
 }) { return <div className="panel empty-state"><Icon name="layers"/><h2>{title}</h2><div className="muted">{children}</div></div>; }
-export function Modal({ title, children, onClose, actions }: {
+export function Modal({ title, children, onClose, actions, className = '' }: {
+    className?: string;
     title: string;
     children: React.ReactNode;
     onClose: () => void;
@@ -54,7 +55,7 @@ export function Modal({ title, children, onClose, actions }: {
         }
     } }; document.addEventListener('keydown', key); return () => { document.removeEventListener('keydown', key); document.body.style.overflow = old; previous?.isConnected && previous.focus(); }; }, []);
     return <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget)
-        onClose(); }}><div className="modal" ref={ref} role="dialog" aria-modal="true" aria-label={title}><div className="modal-head"><h2>{title}</h2><IconButton icon="close" label="Close dialog" onClick={onClose}/></div><div className="modal-body">{children}</div>{actions && <div className="modal-foot">{actions}</div>}</div></div>;
+        onClose(); }}><div className={['modal', className].filter(Boolean).join(' ')} ref={ref} role="dialog" aria-modal="true" aria-label={title}><div className="modal-head"><h2>{title}</h2><IconButton icon="close" label="Close dialog" onClick={onClose}/></div><div className="modal-body">{children}</div>{actions && <div className="modal-foot">{actions}</div>}</div></div>;
 }
 export function downloadFile(name: string, contents: string, type = 'text/plain') { const url = URL.createObjectURL(new Blob([contents], { type })); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 export function relativeTime(value?: string | null) { if (!value)

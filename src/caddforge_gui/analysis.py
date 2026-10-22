@@ -12,10 +12,11 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from caddforge.config import BaseConfig
 from caddforge.core.execution import load_result_for_job
 from caddforge.core.execution_state import submission_lock
 from caddforge.core.job import Job, JobStatus
-from caddforge.core.job_registry import get_job
+from caddforge.core.job_registry import get_job, query_jobs
 from caddforge.core.molecule_files import iter_sdf_records
 from caddforge.core.result import Result
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -87,7 +88,10 @@ class AnalysisStore:
                 },
             )
         if entry is not None and entry[0].analysis_adapter is not None:
-            return job, result, entry[0].analysis_adapter(job, result)
+            try:
+                return job, result, entry[0].analysis_adapter(job, result)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                raise HTTPException(422, f"Invalid committed analysis manifest: {error}") from error
         source: dict[str, Any] = {"kind": "metrics", "metrics": result.metrics if result else {}}
         if entry is None or result is None:
             return job, result, source
@@ -135,6 +139,11 @@ class AnalysisStore:
             "warnings": list(source.get("warnings", [])),
             "images": [],
             "network": source.get("network"),
+            "series": [],
+            "trajectories": [],
+            "actions": [],
+            "related_analyses": [],
+            "source_job_ids": job.metadata.get("source_job_ids", []),
             "columns": source.get("columns", []),
             "items": [],
             "total": 0,
@@ -142,6 +151,85 @@ class AnalysisStore:
             "offset": offset,
         }
         root = Path(job.run_directory).resolve()
+
+        def resource(value, *, max_bytes=None):
+            path = Path(value)
+            path = (path if path.is_absolute() else root / path).resolve()
+            if root not in path.parents or not path.is_file():
+                raise HTTPException(422, "Declared analysis resource is missing or outside its job")
+            if max_bytes is not None and path.stat().st_size > max_bytes:
+                raise HTTPException(422, "Analysis resource exceeds the preview budget")
+            artifact = encode_artifact_id(path.relative_to(root))
+            return f"/api/v1/jobs/{job_id}/artifacts/{artifact}"
+
+        entry = self.workbench.tools.get(f"{job.metadata.get('section', '')}/{job.tool_name}")
+        if result is not None and job.status == JobStatus.COMPLETED and entry:
+            base["actions"] = [
+                {"id": action.id, "title": action.title, "target_tool_id": action.target_tool_id}
+                for action in entry[0].result_actions
+            ]
+        related, count = query_jobs(
+            registry_path=self.workbench.config.registry_path, source_job_id=job.id, limit=50
+        )
+        base["related_analyses"] = [
+            {
+                "job_id": item.id,
+                "title": item.metadata.get("job_name", item.id),
+                "status": item.status.value,
+            }
+            for item in related
+        ]
+        base["related_analyses_total"] = count
+        series = source.get("series", [])
+        if len(series) > 4000:
+            raise HTTPException(422, "Too many declared time series")
+        for item in series:
+            points = item.get("points", [])
+            if (
+                not isinstance(points, list)
+                or len(points) > 4000
+                or any(
+                    not isinstance(point, (list, tuple))
+                    or len(point) != 3
+                    or any(
+                        not isinstance(value, (int, float)) or not math.isfinite(value)
+                        for value in point
+                    )
+                    or not isinstance(point[2], int)
+                    or point[2] < 0
+                    for point in points
+                )
+            ):
+                raise HTTPException(422, "Invalid or unbounded time-series preview")
+            base["series"].append({**item, "csv": resource(item["csv"])})
+        byte_total = 0
+        frame_total = 0
+        for item in source.get("trajectories", []):
+            frames, atoms = item.get("frames", []), item.get("atom_count", 0)
+            if not frames or len(frames) > 500 or not isinstance(atoms, int) or atoms < 1:
+                raise HTTPException(422, "Invalid trajectory preview dimensions")
+            frame_total += len(frames)
+            if frame_total > 500:
+                raise HTTPException(422, "Combined trajectory previews exceed 500 frames")
+            size = atoms * len(frames) * 12
+            byte_total += size
+            if size != item.get("coordinate_bytes") or byte_total > 64 * 1024 * 1024:
+                raise HTTPException(422, "Trajectory preview exceeds the coordinate budget")
+            if any(
+                not isinstance(f.get("source_frame"), int)
+                or f["source_frame"] < 0
+                or not isinstance(f.get("time_ns"), (int, float))
+                or not math.isfinite(f["time_ns"])
+                for f in frames
+            ):
+                raise HTTPException(422, "Invalid trajectory frame provenance")
+            base["trajectories"].append(
+                {
+                    **item,
+                    "topology": resource(item["topology"], max_bytes=32 * 1024 * 1024),
+                    "coordinates": resource(item["coordinates"], max_bytes=64 * 1024 * 1024),
+                }
+            )
         for image in source.get("images", []):
             path = Path(image["path"])
             path = (path if path.is_absolute() else root / path).resolve()
@@ -336,6 +424,32 @@ class AnalysisStore:
 def create_analysis_router(store: AnalysisStore, auth: Any) -> APIRouter:
     """Serve analysis and exact structure records under the same authorization."""
     router = APIRouter(prefix="/api/v1/jobs", dependencies=[Depends(auth)])
+
+    @router.post("/{job_id}/result-actions/{action_id}")
+    def result_action(job_id: str, action_id: str):
+        job, result, _ = store.source(job_id)
+        if result is None or job.status != JobStatus.COMPLETED:
+            raise HTTPException(409, "A committed successful result is required")
+        entry = store.workbench.tools.get(f"{job.metadata.get('section', '')}/{job.tool_name}")
+        action = (
+            next((a for a in entry[0].result_actions if a.id == action_id), None) if entry else None
+        )
+        if action is None:
+            raise HTTPException(404, "Unknown result action")
+        section, name = action.target_tool_id.split("/")
+        store.workbench.resolve(section, name)
+        try:
+            draft = action.config_builder(job, result)
+        except (OSError, ValueError, KeyError) as error:
+            raise HTTPException(422, str(error)) from error
+        if not isinstance(draft, dict):
+            raise HTTPException(422, "Result action did not return a configuration mapping")
+        # Builders return scientific inputs only. Compute and ownership are host-owned.
+        compute = set(BaseConfig.model_fields)
+        clean = {
+            key: value for key, value in draft.items() if key not in compute or key == "job_name"
+        }
+        return finite_json({"tool_id": action.target_tool_id, "config": clean})
 
     @router.get("/{job_id}/analysis")
     def analysis(

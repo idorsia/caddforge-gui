@@ -340,3 +340,93 @@ failed execution, and editor unmount cleanup. Run core tests, affected tool test
 tests, `npm run typecheck`, `npm run test`, and `npm run build`. Exercise light/dark,
 keyboard focus and narrow layouts in a browser. Keep scientific-engine integration
 checks separate from these lightweight contract checks.
+
+## Conditional groups and result actions
+
+`GuiFieldGroup.show_when` is an optional mapping from top-level config fields to
+required values. All entries must match for the host to show that group. Hidden
+values remain in the draft and the original configuration model remains authoritative;
+conditions never remove scientific settings or bypass validation. Use these groups
+for preparation modes and membrane-only parameters instead of a custom form.
+
+Declare a `GuiResultActionSpec(id, title, target_tool_id, config_builder)` in a tool's
+`result_actions` tuple to continue from published results. The lightweight builder
+receives `(job, result)` and returns target configuration, including exact artifact
+pairings. It must not run science, submit jobs or modify source outputs. Validate
+manifest versions, size and ownership before reading paths. The host requires a
+committed successful result and an exposed target tool, strips inherited compute
+and managed settings, and returns a **draft**. Users review it through the normal
+setup flow and select compute resources; analysis should normally use a CPU profile.
+The existing submission-intent protocol still owns idempotency.
+
+Derived analyses are independent registered tools, available from the catalog, CLI
+and Python API as well as source results. Record `source_job_ids` as provenance,
+never as `parent_job_id`; cancelling or deleting a source must not cascade into
+independent analyses. Related analyses use a bounded registry query (50 per source
+result response), separate from execution-graph descendants. A failed repeat parent
+can expose its completed children through Tasks; analyze a successfully committed
+child rather than pretending the parent has one combined trajectory.
+
+## Time series and trajectory results
+
+Declare `GuiResultView("timeseries")` / `GuiResultView("trajectory")` and provide a
+lightweight `analysis_adapter`. HTTP handlers only read committed artifacts; streaming
+analysis, fitting, periodic reconstruction and preview creation happen in a separate
+worker job. The adapter may return:
+
+```python
+{
+    "kind": "metrics",
+    "series": [{
+        "label": "Backbone RMSD", "x_label": "Time", "x_unit": "ns",
+        "y_label": "RMSD", "y_unit": "Å",
+        "points": [[0.0, 0.0, 0], [0.1, 0.7, 0]],  # x, y, segment ID
+        "csv": "/job/results/analysis/rmsd.csv",
+    }],
+    "trajectories": [{
+        "label": "Replica 1",
+        "topology": "/job/results/analysis/preview.psf",
+        "coordinates": "/job/results/analysis/preview.xtc",
+        "atom_count": 1000, "coordinate_bytes": 24000,
+        "frames": [{"source_frame": 0, "time_ns": 0.0, "segment": 0},
+                   {"source_frame": 10, "time_ns": 0.1, "segment": 0}],
+    }],
+}
+```
+
+Current trajectory capability uses explicit PSF connectivity plus XTC coordinates.
+Preserve exact atom ordering and a published map back to source atoms. PSF does not
+encode chemical bond orders; label these as unspecified and retain the producer's
+original topology record. Never infer connectivity by atom distance or silently
+use an empty-bond fallback for periodic reconstruction. The shared pinned Mol* adapter
+retains declared PSF bonds across frames, with a real-bundle parser regression test;
+retest this adaptation when updating Mol*.
+
+Across an analysis, previews share at most **500 frames**. Raw float32 coordinate
+bytes (`atom_count × frame_count × 12`) must not exceed **64 MiB**. Server resources
+remain job-scoped and authenticated; the client validates decoded frame/atom counts.
+Raw full trajectories must never be loaded automatically in the browser. Reuse the
+shared viewer loader, theme, resize handling, serialized updates and disposal.
+
+Series may declare a `group` label (for example a replica ID); the host displays one
+group at a time. Producers budget plotted points across sources as well as per series.
+Series use finite numeric `[x, y, segment]` triples, explicit axis labels/units, at most
+4,000 plotted points per series and a full-data CSV download. The host rejects larger
+previews and invalid resources. This capability supports any numeric XY curve; x need
+not represent time. Use the host's shared chart renderer rather than a per-tool plot
+or tooltip implementation. The host provides nearest-sample hover inspection in card
+and expanded views, touch inspection in the expanded view, and keyboard navigation
+with Left/Right and Home/End. Tool metadata supplies all labels and units. Inspection
+reports the supplied sample values without additional display rounding or interpolation,
+and identifies separate segments with one-based display numbers (payload IDs remain
+zero-based). It inspects only the bounded preview, not the full CSV, and never fetches
+full scientific data implicitly. Overlapping segments and repeated or unsorted x-values
+remain distinct; producers preserve sample order within each segment.
+
+Producers downsample plots/previews independently
+from scientific analysis stride and never draw across restart boundaries. Source frame
+indices and physical time are required for playback. Publish full metrics, plots,
+selections, reference identity, units, source hashes and software versions separately.
+Do not automatically discard equilibration, join replicas/restarts or infer native
+thermodynamics from trajectory coordinates. Protein defaults must state both fit and
+measurement selections; nonprotein systems require explicit scientific selections.
