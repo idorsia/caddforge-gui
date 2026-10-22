@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CADDForge — Design review board</title><style>
+      *{box-sizing:border-box}body{margin:0;background:#f4f7f7;color:#26393e;font:13px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:inherit;text-decoration:none}
+      header,main{max-width:1530px;margin:auto;padding:40px 42px}header{display:flex;align-items:center;justify-content:space-between;gap:24px;padding-bottom:29px}.eyebrow{font-size:10px;letter-spacing:1.8px;color:#628d7f;font-weight:650}h1{font-size:30px;letter-spacing:-1px;font-weight:580;margin:9px 0}header p{font-size:12px;color:#73858b;margin:0;max-width:680px}.actions{display:flex;align-items:center;gap:10px;flex-shrink:0}.btn,select{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;border:1px solid #dbe5e2;border-radius:6px;padding:11px 14px;background:#fff;color:#496a62}.btn{background:#087d73;color:#fff;border-color:#087d73;font-weight:550}main{padding-top:0}.intro{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px;font-size:11px;color:#7b8d90}.intro span:first-child{color:#698478}.screens{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:23px}.screen-card{background:#fff;border:1px solid #dfe6e7;border-radius:9px;overflow:hidden;transition:transform .2s,border-color .2s;box-shadow:0 3px 12px #2a514204}.screen-card:hover{border-color:#94b5a7;transform:translateY(-2px)}.frame-holder{overflow:hidden;position:relative;width:100%;aspect-ratio:1440/980;background:#f6f8f9;border-bottom:1px solid #e5ece9}.frame-holder iframe{position:absolute;top:0;left:0;width:1440px;height:980px;transform-origin:top left;transform:scale(.45);border:0;pointer-events:none}.screen-copy{display:flex;align-items:center;gap:13px;padding:17px 19px}.number{font-size:11px;color:#91a59c;align-self:flex-start;padding-top:2px;font-variant-numeric:tabular-nums}.screen-copy h2{margin:0;font-size:13px;font-weight:600}.screen-copy p{margin:3px 0 0;color:#82918f;font-size:10px}.open-arrow{margin-left:auto;color:#799b8c;font-size:19px}.footer{font-size:11px;color:#7d9189;padding-top:29px}.footer strong{color:#597b6c;font-weight:550}a:focus-visible,select:focus-visible{outline:3px solid #4aa98b;outline-offset:3px}@media(max-width:1000px){header{align-items:flex-start}.actions{flex-direction:column;align-items:stretch}.screens{grid-template-columns:1fr}header,main{padding-left:24px;padding-right:24px}}@media(max-width:600px){header{display:block}.actions{margin-top:20px;flex-direction:row}.intro{display:block}.intro span{display:block}h1{font-size:25px}}
+      </style></head><body><header><div><div class="eyebrow">CADDForge / DESIGN PROPOSAL 01</div><h1>A calmer place to do the science.</h1><p>A consistent workbench for setting up calculations, following execution, and exploring molecular results. Select a screen to open the interactive prototype.</p></div><div class="actions"><select id="theme" aria-label="Preview board theme"><option value="light">Light theme</option><option value="dark">Dark theme</option></select><a class="btn" href="CADDForge-preview.html#/overview" target="_blank" rel="noopener">Open interactive preview ↗</a></div></header><main><div class="intro"><span>12 screens · One shared design system</span><span>Live miniature previews · Illustrative data · Desktop viewport 1440 × 980</span></div><div class="screens"><article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/overview" target="_blank" rel="noopener" data-screen-link data-route="overview">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/overview" title="Overview preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="overview"></iframe></div>
+            <div class="screen-copy"><span class="number">01</span><div><h2>Overview</h2><p>Active jobs, fresh results, and familiar starting points.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/tools" target="_blank" rel="noopener" data-screen-link data-route="tools">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/tools" title="Tool catalog preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="tools"></iframe></div>
+            <div class="screen-copy"><span class="number">02</span><div><h2>Tool catalog</h2><p>One entry point for every installed method.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/new/gnina/inputs" target="_blank" rel="noopener" data-screen-link data-route="new/gnina/inputs">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/new/gnina/inputs" title="Job setup · inputs preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="new/gnina/inputs"></iframe></div>
+            <div class="screen-copy"><span class="number">03</span><div><h2>Job setup · inputs</h2><p>Shared input sources and a persistent run summary.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/new/gnina/method" target="_blank" rel="noopener" data-screen-link data-route="new/gnina/method">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/new/gnina/method" title="Job setup · method preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="new/gnina/method"></iframe></div>
+            <div class="screen-copy"><span class="number">04</span><div><h2>Job setup · method</h2><p>Tool-specific parameters inside a common setup flow.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/new/gnina/compute" target="_blank" rel="noopener" data-screen-link data-route="new/gnina/compute">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/new/gnina/compute" title="Shared compute preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="new/gnina/compute"></iframe></div>
+            <div class="screen-copy"><span class="number">05</span><div><h2>Shared compute</h2><p>Local and Slurm resources configured the same way.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/new/gnina/review" target="_blank" rel="noopener" data-screen-link data-route="new/gnina/review">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/new/gnina/review" title="Review and submit preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="new/gnina/review"></iframe></div>
+            <div class="screen-copy"><span class="number">06</span><div><h2>Review and submit</h2><p>Inputs, scientific settings, and resources in one final review.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/jobs" target="_blank" rel="noopener" data-screen-link data-route="jobs">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/jobs" title="Job history preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="jobs"></iframe></div>
+            <div class="screen-copy"><span class="number">07</span><div><h2>Job history</h2><p>A compact, filterable view of the calculation registry.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/job/cf-02642/results" target="_blank" rel="noopener" data-screen-link data-route="job/cf-02642/results">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/job/cf-02642/results" title="Molecular results preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="job/cf-02642/results"></iframe></div>
+            <div class="screen-copy"><span class="number">08</span><div><h2>Molecular results</h2><p>A linked pose table, molecular scene, and artifact identities.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/job/cf-02644/overview" target="_blank" rel="noopener" data-screen-link data-route="job/cf-02644/overview">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/job/cf-02644/overview" title="Job monitoring preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="job/cf-02644/overview"></iframe></div>
+            <div class="screen-copy"><span class="number">09</span><div><h2>Job monitoring</h2><p>Stage progress, child tasks, and explicit execution details.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/job/cf-02644/logs" target="_blank" rel="noopener" data-screen-link data-route="job/cf-02644/logs">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/job/cf-02644/logs" title="Execution logs preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="job/cf-02644/logs"></iframe></div>
+            <div class="screen-copy"><span class="number">10</span><div><h2>Execution logs</h2><p>Combined logs with source selection and search.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/new/rbfe/network" target="_blank" rel="noopener" data-screen-link data-route="new/rbfe/network">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/new/rbfe/network" title="RBFE network preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="new/rbfe/network"></iframe></div>
+            <div class="screen-copy"><span class="number">11</span><div><h2>RBFE network</h2><p>A specialized editor within the same setup and submission flow.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article>
+<article class="screen-card">
+          <a class="screen-link" href="CADDForge-preview.html?theme=light#/settings" target="_blank" rel="noopener" data-screen-link data-route="settings">
+            <div class="frame-holder"><iframe src="CADDForge-preview.html?theme=light#/settings" title="Settings preview" loading="lazy" tabindex="-1" aria-hidden="true" data-route="settings"></iframe></div>
+            <div class="screen-copy"><span class="number">12</span><div><h2>Settings</h2><p>Shared compute profiles and workspace preferences.</p></div><span class="open-arrow" aria-hidden="true">↗</span></div>
+          </a></article></div><p class="footer"><strong>For design review.</strong> These are live views of the same prototype, not captured browser screenshots. Jobs, structures, scores, and resource availability are illustrative. The production GUI is unchanged.</p></main><script>
+      const resize = () => document.querySelectorAll('.frame-holder').forEach(holder => { holder.querySelector('iframe').style.transform='scale('+(holder.clientWidth/1440)+')'; });
+      if (typeof ResizeObserver !== 'undefined') { const observer=new ResizeObserver(resize);document.querySelectorAll('.frame-holder').forEach(holder=>observer.observe(holder)); }
+      window.addEventListener('resize',resize);resize();
+      document.getElementById('theme').addEventListener('change',event=>{const theme=event.target.value;document.querySelectorAll('iframe').forEach(frame=>frame.src='CADDForge-preview.html?theme='+theme+'#/'+frame.dataset.route);document.querySelectorAll('[data-screen-link]').forEach(link=>link.href='CADDForge-preview.html?theme='+theme+'#/'+link.dataset.route);});
+      </script></body></html>
