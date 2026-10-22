@@ -132,7 +132,11 @@ async def store_upload(
     """Stream one uploaded file to a staging directory."""
     if upload is None:
         return None
-    target = staging_dir / (upload.filename or default_name)
+    filename = Path(str(upload.filename or default_name).replace("\\", "/")).name
+    if filename in {"", ".", ".."}:
+        filename = default_name
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    target = staging_dir / filename
     with target.open("wb") as handle:
         while True:
             chunk = await upload.read(chunk_size)

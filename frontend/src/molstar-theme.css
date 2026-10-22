@@ -1,0 +1,59 @@
+/* The pinned upstream viewer ships a light skin. Scope host colors to its UI;
+   molecular colors and the WebGL canvas are handled separately, never inverted. */
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin {
+  color-scheme: dark;
+  color: var(--ink);
+  background: var(--panel);
+}
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin :is(
+  .msp-plugin-content, .msp-layout-region, .msp-viewport, .msp-viewport-controls-panel,
+  .msp-control-row, .msp-control-row > div, .msp-control-row-label,
+  .msp-control-group-header, .msp-control-group-header > span,
+  .msp-control-group-header > div, .msp-control-group-header > button,
+  .msp-transform-default-params, .msp-transform-refresh,
+  .msp-help-text, .msp-help-row, .msp-help-row > div,
+  .msp-sequence, .msp-sequence-select, .msp-sequence-wrapper-non-empty,
+  .msp-toast-entry, .msp-toast-title, .msp-highlight-info,
+  .msp-snapshot-description-wrapper, .msp-hover-box-body, .msp-task-state > div,
+  .msp-task-state > div > div, .msp-semi-transparent-background
+) {
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin :is(
+  button, input, select, textarea, .msp-form-control, .msp-btn,
+  .msp-control-current, .msp-transform-header > button
+) {
+  color: var(--ink);
+  background-color: var(--input);
+  border-color: var(--line);
+}
+/* Upstream group headers use !important for their compact button backgrounds. */
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin .msp-control-group-header > :is(button, div) {
+  background: var(--soft) !important;
+  color: var(--ink);
+}
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin :is(button, .msp-btn):hover {
+  color: var(--accent);
+  background-color: var(--soft);
+}
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: -2px;
+}
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin :is(
+  .msp-help-text > div, .msp-help-text > p, .msp-help-row > span,
+  .msp-control-row > span.msp-control-row-label, .msp-sequence-present
+) {
+  color: var(--ink);
+}
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin :is(
+  a, .msp-highlight-info, .msp-highlight-info-additional, .msp-sequence-label,
+  .msp-sequence-chain-label, .msp-sequence-number, .msp-btn-link-toggle-on
+) {
+  color: var(--accent);
+}
+:root[data-theme="dark"] :is(.molstar-host, .cf-molstar-host) .msp-plugin .msp-btn-link-toggle-off {
+  color: var(--muted);
+}

@@ -1,0 +1,10 @@
+{
+  "name": "molstar",
+  "version": "5.11.0",
+  "archive": "https://registry.npmjs.org/molstar/-/molstar-5.11.0.tgz",
+  "archive_sha256": "37fc3df9c1b2d8cd4ab5a90fef316ba1a9fcd9bc1f760095453f6c06dcf10c46",
+  "sha256": {
+    "molstar.js": "7fad5561c74bc900930fb57d6ab028d1aafdda82223a901bf932b1098e84f1f3",
+    "molstar.css": "5b68ceb6d3642549b4e9b2c071e58e41b98a5350ae269180587b39da86925d55"
+  }
+}

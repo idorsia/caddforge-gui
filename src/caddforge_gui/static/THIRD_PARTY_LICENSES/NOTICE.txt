@@ -8,9 +8,11 @@ Copyright (c) Facebook, Inc. and its affiliates.
 License: MIT; see React-MIT.txt in this directory.
 Source: https://github.com/facebook/react/tree/v18.3.1
 
-The Mol* viewer helper downloads Mol* 4.18.0 from jsDelivr at runtime.
-Those external assets are not embedded in this distribution.
-Source and upstream notices: https://github.com/molstar/molstar/tree/v4.18.0
+The distribution embeds the Mol* 5.11.0 production viewer JavaScript and CSS.
+Copyright (c) 2017 - now, Mol* contributors. Licence: MIT; see molstar/LICENSE.
+Source: https://github.com/molstar/molstar/tree/v5.11.0
+The production viewer preserves upstream bundled licence comments, including
+notices for incorporated dependencies. No CDN is required to load the viewer.
 
 The CADDForge project licence applies to its own code. These components retain
 their upstream licences. Keep this notice and the licence text with redistributed

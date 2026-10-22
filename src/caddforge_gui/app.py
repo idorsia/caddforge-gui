@@ -4,36 +4,38 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+from collections.abc import AsyncGenerator, Iterable
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, AsyncGenerator, Iterable
+from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 import typer
+from caddforge.core.job import Job, JobStatus
+from caddforge.core.job_registry import (
+    get_job,
+    initialize_registry,
+    list_jobs,
+    query_jobs,
+    summarize_jobs,
+)
+from caddforge.core.status_refresh import refresh_job_family_status, refresh_job_status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from caddforge.cli.main import _restart_recorded_job
-from caddforge.core.job import Job, JobStatus
-from caddforge.core.backends.slurm import SlurmBackend, SlurmJobHandle
-from caddforge.core.job_registry import get_job, initialize_registry, list_jobs, record_job
-from caddforge.core.status_refresh import refresh_job_status
-
-try:  # Backward-compatible import if core doesn't have delete_job yet.
-    from caddforge.core.job_registry import delete_job
-except ImportError:  # pragma: no cover - for older core installs
-    def delete_job(job_id: str, registry_path: Path | None = None) -> None:
-        import sqlite3
-
-        registry = registry_path or Path("runs") / "job_registry.sqlite"
-        with sqlite3.connect(registry) as conn:
-            conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
-            conn.commit()
 from caddforge.gui import discover_gui_extensions
 
-from .artifacts import collect_artifacts, resolve_artifact_path, stream_log_events
+from .artifacts import (
+    collect_artifacts,
+    resolve_artifact_path,
+    stream_job_log_events,
+)
 from .config import GuiConfig, apply_env_overrides, load_config
+from .serialization import finite_json
+from .workbench import RestartRequest
 
 MAX_INLINE_RESULTS_BYTES = 5 * 1024 * 1024
 
@@ -80,7 +82,7 @@ def _auth_dependency(config: GuiConfig):
     return _check
 
 
-def _job_to_summary(job: Job) -> dict[str, Any]:
+def _job_to_summary(job: Job, *, include_metadata: bool = True) -> dict[str, Any]:
     job_name = (job.metadata or {}).get("job_name") if job.metadata else None
     return {
         "job_id": job.id,
@@ -93,13 +95,33 @@ def _job_to_summary(job: Job) -> dict[str, Any]:
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
         "run_directory": str(job.run_directory) if job.run_directory else None,
-        "metadata": job.metadata,
+        "metadata": job.metadata if include_metadata else {},
+        "completion_scope": job.metadata.get("completion_scope"),
     }
 
 
 def _load_results(run_directory: Path | None) -> dict[str, Any] | None:
     if not run_directory:
         return None
+    from caddforge.core.execution import load_result_for_job
+
+    canonical = run_directory / "results" / "result_record.json"
+    if canonical.is_file() and canonical.stat().st_size > MAX_INLINE_RESULTS_BYTES:
+        return None
+    metadata = run_directory / "metadata.json"
+    if metadata.is_file():
+        try:
+            job = Job.from_metadata_dict(json.loads(metadata.read_text()))
+            result = load_result_for_job(job)
+            if result is not None:
+                return finite_json(result.to_dict())
+            from caddforge.core.execution_state import read_state
+
+            if read_state(job):
+                return None
+        except (ValueError, KeyError, TypeError):
+            if (run_directory / "execution_attempt.json").exists():
+                return None
     results_path = run_directory / "results" / "results.json"
     if not results_path.exists():
         return None
@@ -114,7 +136,10 @@ def _load_results(run_directory: Path | None) -> dict[str, Any] | None:
 def _results_metadata(run_directory: Path | None) -> dict[str, Any]:
     if not run_directory:
         return {"available": False, "size_bytes": 0, "inline_loaded": False}
-    results_path = run_directory / "results" / "results.json"
+    results_dir = run_directory / "results"
+    results_path = results_dir / "result_record.json"
+    if not results_path.exists():
+        results_path = results_dir / "results.json"
     if not results_path.exists():
         return {"available": False, "size_bytes": 0, "inline_loaded": False}
     size_bytes = results_path.stat().st_size
@@ -157,14 +182,6 @@ def _resolve_run_directory(job: Job, runs_root: Path) -> Path | None:
     return None
 
 
-def _delete_run_directory(run_directory: Path | None) -> None:
-    if not run_directory or not run_directory.exists():
-        return
-    import shutil
-
-    shutil.rmtree(run_directory)
-
-
 def _submission_cwd_from_job(job: Job) -> Path | None:
     if not job.metadata:
         return None
@@ -179,9 +196,7 @@ def _list_jobs(registry_path: Path, statuses: list[JobStatus] | None) -> list[Jo
     return list(list_jobs(registry_path=registry_path, statuses=statuses))
 
 
-def _filter_jobs(
-    jobs: Iterable[Job], *, search: str | None, status: list[str] | None
-) -> list[Job]:
+def _filter_jobs(jobs: Iterable[Job], *, search: str | None, status: list[str] | None) -> list[Job]:
     filtered = []
     for job in jobs:
         if status and job.status.value not in status:
@@ -212,11 +227,12 @@ def _jobs_response(
     limit: int,
     offset: int,
 ) -> dict[str, Any]:
-    items = _filter_jobs(_list_jobs(registry_path, None), search=search, status=status)
-    total = len(items)
-    sliced = items[offset : offset + limit]
+    initialize_registry(registry_path)
+    items, total = query_jobs(
+        registry_path=registry_path, statuses=status, search=search, limit=limit, offset=offset
+    )
     return {
-        "items": [_job_to_summary(job) for job in sliced],
+        "items": [_job_to_summary(job) for job in items],
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -279,19 +295,74 @@ def _dashboard_summary(jobs: list[Job]) -> dict[str, Any]:
 
 
 async def _status_stream(registry_path: Path, interval: float) -> AsyncGenerator[str, None]:
-    last_payload: dict[str, str] = {}
+    """Notify on registry revisions without deserializing the whole registry."""
+    initialize_registry(registry_path)
+    previous = None
     while True:
-        jobs = list_jobs(registry_path=registry_path)
-        payload = {job.id: job.status.value for job in jobs}
-        if payload != last_payload:
-            last_payload = payload
-            message = {"updated_at": datetime.now().astimezone().isoformat(), "jobs": payload}
+        paths = [registry_path, Path(str(registry_path) + "-wal")]
+        revision = tuple(
+            (p.stat().st_mtime_ns, p.stat().st_size) if p.exists() else (0, 0) for p in paths
+        )
+        if previous != revision:
+            previous = revision
+            active, _ = query_jobs(
+                registry_path=registry_path, statuses=["PENDING", "RUNNING"], limit=500
+            )
+            message = {
+                "updated_at": datetime.now().astimezone().isoformat(),
+                "revision": revision,
+                "jobs": {job.id: job.status.value for job in active},
+            }
             yield f"data: {json.dumps(message)}\n\n"
-        await asyncio.sleep(interval)
+        else:
+            yield ": heartbeat\n\n"
+        await asyncio.sleep(max(0.5, min(interval, 30)))
+
+
+def _reconcile_active_jobs(config: GuiConfig, offset: int = 0) -> int:
+    """Bound backend polling to one page per application, not one per browser."""
+    initialize_registry(config.registry_path)
+    jobs, total = query_jobs(
+        registry_path=config.registry_path,
+        statuses=["PENDING", "RUNNING"],
+        limit=25,
+        offset=offset,
+        include_children=True,
+    )
+    for job in jobs:
+        try:
+            refresh_job_status(
+                job, registry_path=config.registry_path, allow_legacy_finalizer=False
+            )
+        except Exception:
+            logging.getLogger(__name__).exception("Unable to reconcile job %s", job.id)
+    return offset + 25 if offset + 25 < total else 0
+
+
+@asynccontextmanager
+async def _application_lifespan(app: FastAPI):
+    async def monitor():
+        offset = 0
+        while True:
+            try:
+                offset = await asyncio.to_thread(
+                    _reconcile_active_jobs, app.state.workbench.config, offset
+                )
+            except Exception:
+                logging.getLogger(__name__).exception("Job monitoring refresh failed")
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(monitor())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 def create_app(config: GuiConfig) -> FastAPI:
-    app = FastAPI(title="CADDForge GUI", root_path=config.base_path)
+    app = FastAPI(title="CADDForge GUI", root_path=config.base_path, lifespan=_application_lifespan)
 
     if config.cors_origins:
         app.add_middleware(
@@ -307,13 +378,23 @@ def create_app(config: GuiConfig) -> FastAPI:
     extensions = discover_gui_extensions()
     for ext in extensions:
         if ext.router is not None:
-            app.include_router(ext.router, prefix=f"/api/v1/ext/{ext.plugin_id}")
+            app.include_router(
+                ext.router, prefix=f"/api/v1/ext/{ext.plugin_id}", dependencies=[auth_dependency]
+            )
         if ext.frontend_dir:
             app.mount(
                 f"/static/ext/{ext.plugin_id}",
                 StaticFiles(directory=ext.frontend_dir),
                 name=f"ext-{ext.plugin_id}",
             )
+
+    from .analysis import AnalysisStore, create_analysis_router
+    from .workbench import Workbench, create_workbench_router
+
+    workbench = Workbench(config, extensions)
+    app.state.workbench = workbench
+    app.include_router(create_workbench_router(workbench, _auth_dependency(config)))
+    app.include_router(create_analysis_router(AnalysisStore(workbench), _auth_dependency(config)))
 
     static_root = Path(__file__).parent / "static"
     app.mount("/static", StaticFiles(directory=static_root), name="static")
@@ -328,18 +409,36 @@ def create_app(config: GuiConfig) -> FastAPI:
         search: str | None = None,
         limit: int = Query(200, ge=1, le=500),
         offset: int = Query(0, ge=0),
+        tool: str | None = None,
+        include_children: bool = False,
+        backend: str | None = None,
+        sort: str = Query("newest", pattern="^(newest|oldest|name)$"),
     ) -> dict[str, Any]:
-        return _jobs_response(
-            config.registry_path,
-            status=status,
+        initialize_registry(config.registry_path)
+        items, total = query_jobs(
+            registry_path=config.registry_path,
+            statuses=status,
+            include_active_campaigns=bool(status and any(value.upper() in {"PENDING", "RUNNING"} for value in status)),
             search=search,
+            tool=tool,
+            backend=backend,
+            sort=sort,
             limit=limit,
             offset=offset,
+            include_children=include_children,
         )
+        return {
+            "items": [_job_to_summary(job, include_metadata=False) for job in items],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
 
     @app.get("/api/v1/jobs-stream", dependencies=[auth_dependency])
     async def job_stream(interval: float = 2.0) -> StreamingResponse:
-        return StreamingResponse(_status_stream(config.registry_path, interval), media_type="text/event-stream")
+        return StreamingResponse(
+            _status_stream(config.registry_path, interval), media_type="text/event-stream"
+        )
 
     @app.get("/api/v1/jobs/{job_id}", dependencies=[auth_dependency])
     def job_detail(
@@ -359,6 +458,11 @@ def create_app(config: GuiConfig) -> FastAPI:
         )
         payload["results"] = _load_results(run_directory)
         payload["results_meta"] = _results_metadata(run_directory)
+        from caddforge.core.execution_state import read_state
+
+        payload["metadata"]["execution"] = read_state(job)
+        from caddforge.core.reporting import read_progress
+        payload["progress"] = finite_json(read_progress(job))
         return payload
 
     @app.post("/api/v1/jobs/{job_id}/refresh-status", dependencies=[auth_dependency])
@@ -367,7 +471,7 @@ def create_app(config: GuiConfig) -> FastAPI:
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
         previous_status = job.status
-        refresh_job_status(job, registry_path=config.registry_path)
+        refresh_job_family_status(job, registry_path=config.registry_path, allow_legacy_finalizer=False)
         refreshed = get_job(job_id, registry_path=config.registry_path) or job
         return {
             "item": _job_to_summary(refreshed),
@@ -380,7 +484,12 @@ def create_app(config: GuiConfig) -> FastAPI:
         only_active: bool = True,
         limit: int = 500,
     ) -> dict[str, Any]:
-        jobs = _list_jobs(config.registry_path, None)
+        jobs, _ = query_jobs(
+            registry_path=config.registry_path,
+            statuses=status or (["PENDING", "RUNNING"] if only_active else None),
+            limit=min(500, max(1, limit)),
+            include_children=False,
+        )
         if status:
             allowed = {value.upper() for value in status}
             jobs = [job for job in jobs if job.status.value in allowed]
@@ -396,7 +505,9 @@ def create_app(config: GuiConfig) -> FastAPI:
         for job in jobs:
             before = job.status
             try:
-                refresh_job_status(job, registry_path=config.registry_path)
+                refresh_job_status(
+                    job, registry_path=config.registry_path, allow_legacy_finalizer=False
+                )
                 refreshed = get_job(job.id, registry_path=config.registry_path) or job
                 if refreshed.status != before:
                     changed += 1
@@ -457,94 +568,76 @@ def create_app(config: GuiConfig) -> FastAPI:
         return JSONResponse(results)
 
     @app.post("/api/v1/jobs/{job_id}/restart", dependencies=[auth_dependency])
-    def job_restart(job_id: str) -> dict[str, Any]:
+    def job_restart(job_id: str, payload: RestartRequest | None = None) -> dict[str, Any]:
         job = get_job(job_id, registry_path=config.registry_path)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
         if job.status != JobStatus.FAILED:
             raise HTTPException(status_code=400, detail="Only failed jobs can be restarted.")
+        if job.metadata.get("parent_job_id"):
+            raise HTTPException(409, "Retry from the parent workflow to preserve task dependencies")
         try:
-            restarted = _restart_recorded_job(
-                job,
-                registry_path_override=config.registry_path,
-                backend_override=job.backend,
-                runs_root_override=config.runs_root,
-                submission_cwd=_submission_cwd_from_job(job),
-                emit=None,
-                local_async=job.backend == "local",
-            )
+            from uuid import uuid4
+            from caddforge.core.lifecycle import JobPreparationError
+
+            restarted = workbench.restart(job, payload.idempotency_key if payload else uuid4().hex)
+        except (JobPreparationError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (LookupError, FileNotFoundError, typer.BadParameter, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"item": _job_to_summary(restarted)}
-
 
     @app.post("/api/v1/jobs/{job_id}/cancel", dependencies=[auth_dependency])
     def job_cancel(job_id: str) -> dict[str, Any]:
         job = get_job(job_id, registry_path=config.registry_path)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
-        if job.status in {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED}:
+        if job.status in {
+            JobStatus.COMPLETED,
+            JobStatus.FAILED,
+            JobStatus.CANCELLED,
+        } and not job.metadata.get("child_job_ids"):
             raise HTTPException(status_code=400, detail="Job is not running or pending.")
-        if job.backend == "slurm":
-            slurm_job_id = None
-            if job.metadata:
-                slurm_job_id = job.metadata.get("slurm_job_id")
-            if not slurm_job_id:
-                raise HTTPException(status_code=400, detail="Missing Slurm job id.")
-            backend = SlurmBackend(
-                runs_root=config.runs_root,
-                registry_path=config.registry_path,
-            )
-            backend.cancel(SlurmJobHandle(job.id, slurm_job_id))
-            return {"cancelled": True, "job_id": job.id}
-        if job.backend == "local":
-            pid = None
-            if job.metadata:
-                pid = job.metadata.get("local_pid")
-            if not pid:
-                raise HTTPException(status_code=400, detail="Missing local process id.")
-            import os
-            import signal
-            from datetime import datetime
-            from caddforge.core.job_registry import update_status
+        from caddforge.config import BaseConfig
+        from caddforge.core.job_control import cancel_workflow_job
 
-            try:
-                os.killpg(os.getpgid(pid), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            run_directory = _resolve_run_directory(job, config.runs_root)
-            if run_directory:
-                job.run_directory = Path(run_directory)
-            job.status = JobStatus.CANCELLED
-            job.finished_at = datetime.now().astimezone()
-            if run_directory:
-                job.save_metadata(Path(run_directory) / "metadata.json")
-                results_dir = Path(run_directory) / "results"
-                results_dir.mkdir(parents=True, exist_ok=True)
-                from caddforge.core.result import Result
+        try:
+            cancel_workflow_job(job, BaseConfig(registry_path=config.registry_path))
+        except (RuntimeError, ValueError, NotImplementedError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return {"cancelled": True, "job_id": job.id}
 
-                Result(
-                    job_id=job.id,
-                    tool_name=job.tool_name,
-                    status=JobStatus.CANCELLED,
-                    metrics={},
-                    paths={},
-                    extra={"cancelled": True},
-                ).save(results_dir / "results.json")
-            update_status(job.id, JobStatus.CANCELLED, finished_at=job.finished_at, registry_path=config.registry_path)
-            record_job(job, registry_path=config.registry_path)
-            return {"cancelled": True, "job_id": job.id}
-        raise HTTPException(status_code=400, detail="Backend does not support cancellation.")
+    @app.get("/api/v1/jobs/{job_id}/deletion", dependencies=[auth_dependency])
+    def job_deletion_preview(job_id: str) -> dict[str, Any]:
+        from caddforge.core.job_deletion import plan_job_deletion
+
+        try:
+            return plan_job_deletion(
+                job_id, registry_path=config.registry_path, runs_root=config.runs_root
+            ).to_dict()
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except (ValueError, RuntimeError, OSError) as error:
+            raise HTTPException(409, str(error)) from error
 
     @app.delete("/api/v1/jobs/{job_id}", dependencies=[auth_dependency])
-    def job_delete(job_id: str) -> dict[str, Any]:
-        job = get_job(job_id, registry_path=config.registry_path)
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found")
-        run_directory = _resolve_run_directory(job, config.runs_root)
-        _delete_run_directory(run_directory)
-        delete_job(job_id, registry_path=config.registry_path)
-        return {"deleted": True, "job_id": job_id}
+    def job_delete(job_id: str, delete_files: bool = False) -> dict[str, Any]:
+        from caddforge.core.job_deletion import delete_workflow_job
+
+        try:
+            return delete_workflow_job(
+                job_id,
+                registry_path=config.registry_path,
+                runs_root=config.runs_root,
+                delete_files=delete_files,
+            )
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(409, str(error)) from error
+        except OSError as error:
+            logging.getLogger(__name__).exception("Unable to delete job %s", job_id)
+            raise HTTPException(409, "Deletion could not complete; job records were retained. " + str(error)) from error
 
     @app.get("/api/v1/jobs/{job_id}/logs/{stream}", dependencies=[auth_dependency])
     async def job_logs(
@@ -560,12 +653,18 @@ def create_app(config: GuiConfig) -> FastAPI:
         run_directory = _resolve_run_directory(job, config.runs_root)
         if not run_directory:
             raise HTTPException(status_code=404, detail="Run directory not found")
-        if stream not in {"stdout", "stderr"}:
-            raise HTTPException(status_code=400, detail="stream must be stdout or stderr")
-        path = Path(run_directory) / f"{stream}.log"
+        if stream not in {"stdout", "stderr", "all"}:
+            raise HTTPException(status_code=400, detail="stream must be all, stdout or stderr")
         clamped_tail_kb = max(0, min(tail_kb, 4096))
+
         async def _stream() -> AsyncGenerator[str, None]:
-            async for event in stream_log_events(path, interval, initial_tail_bytes=clamped_tail_kb * 1024):
+            async for event in stream_job_log_events(
+                job,
+                stream,
+                interval,
+                registry_path=config.registry_path,
+                initial_tail_bytes=clamped_tail_kb * 1024,
+            ):
                 if await request.is_disconnected():
                     break
                 yield event
@@ -574,8 +673,37 @@ def create_app(config: GuiConfig) -> FastAPI:
 
     @app.get("/api/v1/dashboard", dependencies=[auth_dependency])
     def dashboard() -> dict[str, Any]:
-        jobs = _list_jobs(config.registry_path, None)
-        return _dashboard_summary(jobs)
+        initialize_registry(config.registry_path)
+        now = datetime.now().astimezone()
+        summary = summarize_jobs(
+            registry_path=config.registry_path,
+            today=now.date().isoformat(),
+            since=(now - timedelta(hours=24)).isoformat(),
+            include_children=False,
+        )
+        active, _ = query_jobs(
+            registry_path=config.registry_path,
+            statuses=["PENDING", "RUNNING"],
+            include_active_campaigns=True,
+            limit=6,
+            include_children=False,
+        )
+        recent, _ = query_jobs(
+            registry_path=config.registry_path,
+            statuses=["COMPLETED"],
+            limit=8,
+            include_children=False,
+        )
+        failures, _ = query_jobs(
+            registry_path=config.registry_path, statuses=["FAILED"], limit=5, include_children=False
+        )
+        return {
+            **summary,
+            "updated_at": now.isoformat(),
+            "active_jobs": [_job_to_summary(job, include_metadata=False) for job in active],
+            "recent_jobs": [_job_to_summary(job, include_metadata=False) for job in recent],
+            "recent_failures": [_job_to_summary(job, include_metadata=False) for job in failures],
+        }
 
     @app.get("/api/v1/gui/extensions", dependencies=[auth_dependency])
     def gui_extensions() -> dict[str, Any]:
@@ -616,7 +744,9 @@ def create_app(config: GuiConfig) -> FastAPI:
         if config.base_path:
             html = html.replace('href="/static/', f'href="{config.base_path}/static/')
             html = html.replace('src="/static/', f'src="{config.base_path}/static/')
-            html = html.replace('window.__BASE_PATH__ = "";', f'window.__BASE_PATH__ = "{config.base_path}";')
+            html = html.replace(
+                'window.__BASE_PATH__ = "";', f'window.__BASE_PATH__ = "{config.base_path}";'
+            )
         return html
 
     @app.get("/", response_class=HTMLResponse)

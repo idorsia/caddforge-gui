@@ -8,7 +8,7 @@ description = "FastAPI-based GUI server and web UI for CADDForge."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "caddforge-core>=0.21.0",
+  "caddforge-core>=0.23.1.dev0",
   "fastapi>=0.110",
   "uvicorn>=0.29",
   "pydantic>=2.5",

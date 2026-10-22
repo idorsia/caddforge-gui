@@ -333,7 +333,7 @@ def test_restart_endpoint_reuses_core_restart_helper(
             metadata={"section": "openbpmd", "job_name": "retry"},
         )
 
-    monkeypatch.setattr("caddforge_gui.app._restart_recorded_job", fake_restart)
+    monkeypatch.setattr("caddforge_gui.workbench.restart_recorded_job", fake_restart)
 
     response = client.post(f"/api/v1/jobs/{failed_job.id}/restart")
 
@@ -344,11 +344,8 @@ def test_restart_endpoint_reuses_core_restart_helper(
     assert payload["item"]["backend"] == backend
     assert captured["job"] == failed_job
     kwargs = captured["kwargs"]
-    assert kwargs["registry_path_override"] == config.registry_path
-    assert kwargs["backend_override"] == backend
-    assert kwargs["runs_root_override"] == config.runs_root
-    assert kwargs["submission_cwd"] == submission_cwd.resolve()
-    assert kwargs["emit"] is None
+    assert kwargs["registry_path"] == config.registry_path
+    assert kwargs["runs_root"] == config.runs_root
     assert kwargs["local_async"] is expected_local_async
 
 

@@ -1,243 +1,48 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { DashboardPage } from "./pages/DashboardPage";
-import { JobsPage } from "./pages/JobsPage";
-import { JobDetailPage } from "./pages/JobDetailPage";
-import { apiGet, apiPost, subscribeToLogs, subscribeToJobStatus } from "./lib/api";
-import { ExtensionManifest, fetchExtensions, NavItem } from "./lib/extensions";
-import { TopBar } from "./components/TopBar";
-
-const BASE_PATH = (window as any).__BASE_PATH__ ?? "";
-const THEME_KEY = "caddforge-theme";
-
-const stripBase = (path: string) =>
-  BASE_PATH && path.startsWith(BASE_PATH) ? path.slice(BASE_PATH.length) || "/" : path;
-
-const withBase = (path: string) => `${BASE_PATH}${path}`;
-
-const loadTheme = (): "light" | "dark" => {
-  try {
-    const saved = window.localStorage.getItem(THEME_KEY);
-    if (saved === "light" || saved === "dark") {
-      return saved;
-    }
-  } catch {
-    return "light";
-  }
-  return "light";
-};
-
-const applyTheme = (theme: "light" | "dark") => {
-  document.documentElement.setAttribute("data-theme", theme);
-  try {
-    window.localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // Ignore storage failures in restricted browser contexts.
-  }
-};
-
-const createLegacyCard = (title?: string, children: HTMLElement[] = []) => {
-  const card = document.createElement("div");
-  card.className = "card";
-  if (title) {
-    const heading = document.createElement("h3");
-    heading.textContent = title;
-    card.appendChild(heading);
-  }
-  children.forEach((child) => card.appendChild(child));
-  return card;
-};
-
-const ExtensionHost: React.FC<{
-  routePath: string;
-  manifests: ExtensionManifest[];
-}> = ({ routePath, manifests }) => {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const manifest = manifests.find((candidate) =>
-      candidate.nav_items.some((item) => item.path === routePath)
-    );
-    const navItem = manifest?.nav_items.find((item) => item.path === routePath);
-    const host = hostRef.current;
-
-    if (!host || !manifest || !navItem || !manifest.remote_entry || !navItem.module) {
-      setError("No built-in page matches this route.");
-      return;
-    }
-
-    let disposed = false;
-    let cleanup: (() => void) | undefined;
-
-    host.replaceChildren(document.createTextNode("Loading extension..."));
-    setError(null);
-
-    const load = async () => {
-      try {
-        const loadedModule = await import(/* @vite-ignore */ manifest.remote_entry!);
-        if (disposed) {
-          return;
-        }
-        const exported = loadedModule[navItem.module || navItem.export || "default"] ?? loadedModule.default;
-        if (typeof exported === "function") {
-          const content = exported((window as any).CADDForge);
-          const resolved = content && typeof content.then === "function" ? await content : content;
-          if (disposed) {
-            return;
-          }
-          if (resolved instanceof HTMLElement) {
-            host.replaceChildren(resolved);
-            return;
-          }
-          if (React.isValidElement(resolved)) {
-            setError("This extension returned a React element, which is not supported by the legacy loader.");
-            host.replaceChildren();
-            return;
-          }
-          host.replaceChildren(document.createTextNode("Extension loaded."));
-          return;
-        }
-        if (exported && typeof exported.mount === "function") {
-          const maybeCleanup = await exported.mount(host, (window as any).CADDForge);
-          if (typeof maybeCleanup === "function") {
-            cleanup = maybeCleanup;
-          }
-          return;
-        }
-        host.replaceChildren(document.createTextNode("Extension loaded."));
-      } catch (loadError) {
-        const message = loadError instanceof Error ? loadError.message : String(loadError);
-        host.replaceChildren();
-        setError(`Failed to load extension: ${message}`);
-      }
-    };
-
-    void load();
-
-    return () => {
-      disposed = true;
-      if (typeof cleanup === "function") {
-        cleanup();
-      }
-    };
-  }, [manifests, routePath]);
-
-  return (
-    <div className="extension-route">
-      <div className="extension-host" ref={hostRef} />
-      {error && (
-        <div className="empty-state">
-          <h2>Extension</h2>
-          <p>{error}</p>
-        </div>
-      )}
-    </div>
-  );
-};
-
-type Route =
-  | { name: "dashboard" }
-  | { name: "jobs" }
-  | { name: "job"; jobId: string }
-  | { name: "ext"; path: string };
-
-const parseRoute = (): Route => {
-  const path = stripBase(window.location.pathname);
-  if (path.startsWith("/jobs/")) {
-    return { name: "job", jobId: path.replace("/jobs/", "") };
-  }
-  if (path === "/jobs") {
-    return { name: "jobs" };
-  }
-  if (path === "/dashboard" || path === "/") {
-    return { name: "dashboard" };
-  }
-  return { name: "ext", path };
-};
-
+import React, { useEffect, useState } from 'react';
+import { apiGet, apiPost, BASE_PATH, subscribeToJobStatus, subscribeToLogs } from './lib/api';
+import { useResource } from './lib/hooks';
+import type { ToolCard } from './lib/types';
+import { fetchExtensions, ExtensionManifest } from './lib/extensions';
+import { Icon } from './components/Icon';
+import { Button, IconButton, Modal, Notice } from './components/WorkbenchUI';
+import { ToolCatalogPage } from './pages/ToolCatalogPage';
+import { JobBuilderPage } from './pages/JobBuilderPage';
+import { WorkbenchJobPage } from './pages/WorkbenchJobPage';
+import { DashboardWorkbench, JobsWorkbench, SettingsWorkbench } from './pages/WorkbenchPages';
+import { ExtensionHost, createLegacyCard } from './pages/LegacyPage';
+import { initialTheme } from './lib/theme';
+function currentPath() { const path = location.pathname; return BASE_PATH && path.startsWith(BASE_PATH) ? path.slice(BASE_PATH.length) || '/' : path; }
 export const App: React.FC = () => {
-  const [route, setRoute] = useState<Route>(() => parseRoute());
-  const [manifests, setManifests] = useState<ExtensionManifest[]>([]);
-  const [extensions, setExtensions] = useState<NavItem[]>([]);
-  const [theme, setTheme] = useState<"light" | "dark">(() => loadTheme());
-
-  useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
-
-  useEffect(() => {
-    (window as any).CADDForge = {
-      apiGet,
-      apiPost,
-      subscribeToJobs: subscribeToJobStatus,
-      subscribeToLogs,
-      ui: {
-        createCard: createLegacyCard,
-      },
-    };
-  }, []);
-
-  useEffect(() => {
-    const onPop = () => setRoute(parseRoute());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-
-  useEffect(() => {
-    fetchExtensions()
-      .then((manifests) => {
-        setManifests(manifests);
-        const nav = manifests.flatMap((ext) =>
-          ext.nav_items.map((item) => ({
-            ...item,
-            remote_entry: ext.remote_entry,
-          }))
-        );
-        setExtensions(nav);
-      })
-      .catch(() => {
-        setManifests([]);
-        setExtensions([]);
-      });
-  }, []);
-
-  const navItems = useMemo(
-    () =>
-      [
-        ...extensions,
-        { path: "/dashboard", label: "Dashboard", order: 100 },
-        { path: "/jobs", label: "Jobs", order: 100 },
-      ].sort(
-        (left, right) =>
-          (left.order ?? 100) - (right.order ?? 100) || left.label.localeCompare(right.label)
-      ),
-    [extensions]
-  );
-
-  const navigate = (path: string) => {
-    window.history.pushState({}, "", withBase(path));
-    setRoute(parseRoute());
-  };
-
-  return (
-    <div className="app-shell">
-      <TopBar
-        navItems={navItems}
-        onNavigate={navigate}
-        theme={theme}
-        onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
-      />
-      <main className="app-main">
-        {route.name === "dashboard" && (
-          <DashboardPage
-            onNavigate={navigate}
-            launchpadItems={navItems.filter((item) => item.path !== "/dashboard" && item.path !== "/jobs")}
-          />
-        )}
-        {route.name === "jobs" && <JobsPage onSelectJob={(id) => navigate(`/jobs/${id}`)} />}
-        {route.name === "job" && <JobDetailPage jobId={route.jobId} onSelectJob={(id) => navigate(`/jobs/${id}`)} />}
-        {route.name === "ext" && <ExtensionHost routePath={route.path} manifests={manifests} />}
-      </main>
-    </div>
-  );
+    const [path, setPath] = useState(currentPath), [revision, setRevision] = useState(0), [online, setOnline] = useState(true), [theme, setTheme] = useState(initialTheme), [help, setHelp] = useState(false), [manifests, setManifests] = useState<ExtensionManifest[]>([]);
+    const catalog = useResource<{
+        items: ToolCard[];
+    }>('/api/v1/gui/tools', revision);
+    const tools = catalog.data?.items || [];
+    const navigate = (target: string) => { history.pushState({}, '', BASE_PATH + target); setPath(currentPath()); window.scrollTo(0, 0); };
+    useEffect(() => { const pop = () => setPath(currentPath()); window.addEventListener('popstate', pop); return () => window.removeEventListener('popstate', pop); }, []);
+    useEffect(() => {
+        document.documentElement.dataset.theme = theme;
+        try {
+            localStorage.setItem('caddforge-theme', theme);
+        }
+        catch { }
+    }, [theme]);
+    useEffect(() => {
+        let active = true;
+        void fetchExtensions().then(value => {
+            if (active)
+                setManifests(value);
+        });
+        return () => { active = false; };
+    }, []);
+    useEffect(() => { const source = subscribeToJobStatus(() => setRevision(v => v + 1), setOnline); return () => source.close(); }, []);
+    useEffect(() => {
+        (window as unknown as {
+            CADDForge: unknown;
+        }).CADDForge = { apiGet, apiPost, subscribeToJobs: subscribeToJobStatus, subscribeToLogs, ui: { createCard: createLegacyCard } };
+    }, []);
+    const parts = path.split('/').filter(Boolean), page = parts[0] || 'overview';
+    const active = page === 'new' ? 'tools' : page === 'dashboard' ? 'overview' : page;
+    const content = page === 'new' ? <JobBuilderPage key={`${parts[1]}/${parts[2]}`} toolId={`${parts[1]}/${parts[2]}`} step={parts[3] || 'inputs'} onNavigate={navigate}/> : page === 'jobs' && parts[1] ? <WorkbenchJobPage key={parts[1]} jobId={parts[1]} tab={parts[2] || ''} revision={revision} onNavigate={navigate}/> : page === 'jobs' ? <JobsWorkbench key={path} revision={revision} onNavigate={navigate}/> : page === 'tools' ? <ToolCatalogPage tools={tools} error={catalog.error} onNavigate={navigate}/> : page === 'settings' ? <SettingsWorkbench onRefresh={() => setRevision(v => v + 1)}/> : page === 'overview' || page === 'dashboard' ? <DashboardWorkbench tools={tools} revision={revision} onNavigate={navigate}/> : tools.some(tool => tool.tool_id.startsWith(page + '/')) ? <ToolCatalogPage tools={tools.filter(tool => tool.tool_id.startsWith(page + '/'))} onNavigate={navigate}/> : <ExtensionHost routePath={path} manifests={manifests}/>;
+    return <><a href="#main" className="skip-link">Skip to content</a><aside className="sidebar" aria-label="Main navigation"><button className="brand brand-button" onClick={() => navigate('/overview')} aria-label="CADDForge home"><span className="brand-mark"><svg viewBox="0 0 32 34" fill="none" aria-hidden="true"><path d="m16 2 13 7.5v15L16 32 3 24.5v-15L16 2Z m0 7 7 4v8l-7 4-7-4v-8l7-4Z M3 9.5 9 13m14 8 6 3.5M16 2v7" stroke="currentColor" strokeWidth="1.6"/></svg></span><span>CADDForge</span></button><div className="workspace-label">SCIENTIFIC WORKBENCH</div><Button className="new-job" icon="plus" onClick={() => navigate('/tools')}><span>New job</span></Button><div className="nav-heading">WORKSPACE</div><nav>{[['overview', 'overview', 'Overview'], ['jobs', 'jobs', 'Jobs'], ['tools', 'tools', 'Tools']].map(([target, icon, label]) => <button className={`nav-item nav-button ${active === target ? 'active' : ''}`} key={target} aria-current={active === target ? 'page' : undefined} title={label} onClick={() => navigate('/' + target)}><Icon name={icon}/><span>{label}</span></button>)}</nav><div className="sidebar-rule"/><div className="sidebar-recent"><div className="eyebrow" style={{ color: '#6d8991', fontSize: 9 }}>{tools.length ? 'QUICK START' : 'TOOL WORKSPACES'}</div>{tools.slice(0, 6).map(tool => <button className="text-link legacy-link" key={tool.tool_id} onClick={() => navigate(`/new/${tool.tool_id}/inputs`)}>{tool.title}</button>)}{manifests.filter(m => !tools.some(t => t.tool_id.startsWith(m.plugin_id + '/'))).flatMap(m => m.nav_items).map(item => <button className="text-link legacy-link" key={item.path} onClick={() => navigate(item.path)}>{item.label}</button>)}</div><div className="sidebar-bottom"><button className={`nav-item nav-button ${active === 'settings' ? 'active' : ''}`} title="Settings" onClick={() => navigate('/settings')}><Icon name="settings"/><span>Settings</span></button><button className="nav-item nav-button" title="Help" onClick={() => setHelp(true)}><Icon name="help"/><span>Help & documentation</span></button><div className="server-state"><span className="dot" style={online ? undefined : { background: '#b58c6c' }}/><span>Personal workspace<span style={{ display: 'block', fontSize: 9, color: '#6d8991' }}>{online ? 'Connected to job service' : 'Reconnecting…'}</span></span></div></div></aside><div className="app-content"><header className="topbar"><div className="breadcrumbs"><span>{page === 'new' ? 'Tools' : page === 'jobs' ? 'Jobs' : page[0].toUpperCase() + page.slice(1)}</span>{(page === 'new' || parts[1]) && <><Icon name="chevron"/><strong>{page === 'new' ? tools.find(t => t.tool_id === `${parts[1]}/${parts[2]}`)?.title || parts[2] : parts[1]}</strong></>}</div><div className="top-actions"><span className="small muted optional">Personal workspace</span><span className="top-divider"/><IconButton icon={theme === 'light' ? 'moon' : 'sun'} label="Switch color theme" onClick={() => setTheme(v => v === 'light' ? 'dark' : 'light')}/><IconButton icon="help" label="Help" onClick={() => setHelp(true)}/></div></header><main id="main" className="main" tabIndex={-1}>{!online && <div style={{ marginBottom: 20 }}><Notice tone="warning">Connection interrupted. Loaded data is retained while the job service reconnects.</Notice></div>}{content}</main></div>{help && <Modal title="Working with CADDForge" onClose={() => setHelp(false)}><div className="stack"><p>Start in <strong>Tools</strong>. Every calculation uses the same Inputs, Method, Compute, and Review flow. Specialized editors, such as an FEP network, appear as additional setup steps.</p><p>Follow running work from <strong>Jobs</strong>. Each job keeps its results, logs, recorded configuration, and published files together.</p><p>In molecular results, select a pose to inspect its recorded ligand and receptor. Arrow keys browse table selections; the divider resizes the table and molecular view.</p></div></Modal>}</>;
 };

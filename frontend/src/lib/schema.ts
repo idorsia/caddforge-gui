@@ -1,0 +1,52 @@
+import type { Schema } from './types';
+export function resolveSchema(schema: Schema, root: Schema): Schema {
+    if (schema.$ref) {
+        const parts = schema.$ref.replace(/^#\//, '').split('/').map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
+        let target: unknown = root;
+        for (const part of parts)
+            target = (target as Record<string, unknown>)?.[part];
+        if (target)
+            return { ...resolveSchema(target as Schema, root), ...Object.fromEntries(Object.entries(schema).filter(([k]) => k !== '$ref')) };
+    }
+    if (schema.allOf?.length) {
+        return schema.allOf.reduce((current, next) => { const resolved = resolveSchema(next, root); return { ...current, ...resolved, properties: { ...current.properties, ...resolved.properties }, required: [...(current.required || []), ...(resolved.required || [])] }; }, { ...schema, allOf: undefined });
+    }
+    return schema;
+}
+export function variants(schema: Schema, root: Schema): Schema[] { const s = resolveSchema(schema, root); return (s.anyOf || s.oneOf || []).map(v => resolveSchema(v, root)).filter(v => v.type !== 'null'); }
+export function concrete(schema: Schema, root: Schema, value?: unknown): Schema {
+    const s = resolveSchema(schema, root), choices = variants(s, root);
+    if (!choices.length)
+        return s;
+    const kind = Array.isArray(value) ? 'array' : typeof value;
+    const selected = choices.find(v => v.type === kind || (kind === 'number' && v.type === 'integer')) || choices[0];
+    return { ...s, ...selected, anyOf: undefined, oneOf: undefined, description: s.description || selected.description, title: s.title || selected.title };
+}
+export function schemaDefault(schema: Schema, root: Schema): unknown {
+    const s = concrete(schema, root);
+    if (s.default !== undefined)
+        return structuredClone(s.default);
+    if (s.const !== undefined)
+        return s.const;
+    if (s.type === 'object')
+        return Object.fromEntries(Object.entries(s.properties || {}).filter(([, v]) => v.default !== undefined).map(([k, v]) => [k, schemaDefault(v, root)]));
+    if (s.type === 'array')
+        return [];
+    if (s.type === 'boolean')
+        return false;
+    if (s.type === 'integer' || s.type === 'number')
+        return s.minimum ?? 0;
+    return '';
+}
+export const humanize = (name: string) => name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+/** One-based source SDF indices are identities, never array offsets in UI state. */
+export function configYaml(value: unknown, indent = 0): string {
+    const prefix = ' '.repeat(indent);
+    if (value === null)
+        return 'null';
+    if (Array.isArray(value))
+        return value.length ? value.map(item => `${prefix}- ${typeof item === 'object' && item !== null ? '\n' + configYaml(item, indent + 2) : configYaml(item)}`).join('\n') : '[]';
+    if (typeof value === 'object' && value !== null)
+        return !Object.keys(value).length ? '{}' : Object.entries(value).filter(([, v]) => v !== undefined).map(([key, v]) => `${prefix}${JSON.stringify(key)}:${typeof v === 'object' && v !== null && Object.keys(v).length ? '\n' + configYaml(v, indent + 2) : ' ' + configYaml(v)}`).join('\n');
+    return JSON.stringify(value) ?? 'null';
+}

@@ -1,8 +1,9 @@
 import { field, row, section, select } from "./plugin_uikit.js";
 
-const MOLSTAR_VERSION = "4.18.0";
-const MOLSTAR_JS = `https://cdn.jsdelivr.net/npm/molstar@${MOLSTAR_VERSION}/build/viewer/molstar.js`;
-const MOLSTAR_CSS = `https://cdn.jsdelivr.net/npm/molstar@${MOLSTAR_VERSION}/build/viewer/molstar.css`;
+const MOLSTAR_VERSION = "5.11.0";
+const viewerBase = (window.__BASE_PATH__ || "") + "/static/vendor/molstar";
+const MOLSTAR_JS = `${viewerBase}/molstar.js`;
+const MOLSTAR_CSS = `${viewerBase}/molstar.css`;
 
 let molstarLoadPromise = null;
 let molstarScopedStyleInjected = false;
@@ -70,6 +71,7 @@ const ensureMolstarScopedStyle = () => {
 const inferFormatFromName = (name = "") => {
   const lower = String(name).toLowerCase();
   if (lower.endsWith(".sdf")) return "sdf";
+  if (lower.endsWith(".pdbqt")) return "pdbqt";
   if (lower.endsWith(".cif") || lower.endsWith(".mmcif")) return "mmcif";
   return "pdb";
 };
