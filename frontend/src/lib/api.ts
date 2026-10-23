@@ -37,6 +37,7 @@ export type ExportReport = {
     attempts: number;
 };
 export type JobDetail = JobSummary & {
+    terminal_diagnostics?: boolean; resumable?: boolean;
     export?: ExportReport;
     progress?: Record<string, unknown> | null;
     artifacts: Artifact[];

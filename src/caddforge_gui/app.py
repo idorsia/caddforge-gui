@@ -35,7 +35,7 @@ from .artifacts import (
 )
 from .config import GuiConfig, apply_env_overrides, load_config
 from .serialization import finite_json
-from .workbench import RestartRequest
+from .workbench import RestartRequest, ResumeRequest
 
 MAX_INLINE_RESULTS_BYTES = 5 * 1024 * 1024
 
@@ -480,6 +480,13 @@ def create_app(config: GuiConfig) -> FastAPI:
         payload["metadata"]["execution"] = read_state(job)
         from caddforge.core.reporting import read_progress
         payload["progress"] = finite_json(read_progress(job))
+        entry = workbench.tools.get(f"{job.metadata.get('section', '')}/{job.tool_name}")
+        payload["terminal_diagnostics"] = bool(entry and entry[0].terminal_diagnostics)
+        try:
+            from caddforge.plugins import get_tool
+            payload["resumable"] = entry is not None and getattr(get_tool(job.metadata.get("section", ""), job.tool_name).plugin, "resume_spec", None) is not None
+        except (KeyError, ImportError):
+            payload["resumable"] = False
         from caddforge.core.results_export import export_status
         payload["export"] = export_status(job).to_dict()
         return payload
@@ -613,6 +620,45 @@ def create_app(config: GuiConfig) -> FastAPI:
         if results is None:
             raise HTTPException(status_code=404, detail="Results not available")
         return JSONResponse(results)
+
+    @app.get("/api/v1/jobs/{job_id}/resume-plan", dependencies=[auth_dependency])
+    def job_resume_plan(job_id: str, limit: int = Query(50, ge=1, le=50), offset: int = Query(0, ge=0)) -> dict[str, Any]:
+        from caddforge.core.job_resume import plan_job_resume
+
+        job = get_job(job_id, registry_path=config.registry_path)
+        if not job:
+            raise HTTPException(404, "Job not found")
+        try:
+            payload = plan_job_resume(
+                job, registry_path=config.registry_path, runs_root=config.runs_root
+            ).to_dict()
+            payload["tasks_total"] = len(payload["tasks"])
+            payload["task_offset"] = offset
+            payload["tasks"] = payload["tasks"][offset : offset + limit]
+            payload["blockers_total"] = len(payload["blockers"])
+            payload["blockers"] = payload["blockers"][:50]
+            return payload
+        except (LookupError, ValueError, RuntimeError, OSError) as error:
+            raise HTTPException(409, str(error)) from error
+
+    @app.post("/api/v1/jobs/{job_id}/resume", dependencies=[auth_dependency])
+    def job_resume(job_id: str, payload: ResumeRequest) -> dict[str, Any]:
+        from caddforge.core.job_resume import resume_recorded_job
+
+        job = get_job(job_id, registry_path=config.registry_path)
+        if not job:
+            raise HTTPException(404, "Job not found")
+        try:
+            resumed = resume_recorded_job(
+                job,
+                registry_path=config.registry_path,
+                runs_root=config.runs_root,
+                idempotency_key=payload.idempotency_key,
+                expected_fingerprint=payload.fingerprint,
+            )
+            return {"item": _job_to_summary(resumed)}
+        except (LookupError, ValueError, RuntimeError, OSError) as error:
+            raise HTTPException(409, str(error)) from error
 
     @app.post("/api/v1/jobs/{job_id}/restart", dependencies=[auth_dependency])
     def job_restart(job_id: str, payload: RestartRequest | None = None) -> dict[str, Any]:

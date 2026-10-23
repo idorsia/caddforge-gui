@@ -19,6 +19,7 @@ const SeriesDrawing = React.memo(function SeriesDrawing({series, geometry}: {ser
     const label = (name: string, unit: string) => `${name}${unit ? ` (${unit})` : ''}`;
     return <>
         <path d="M100 30V245H730" fill="none" stroke="currentColor" opacity=".3"/>
+        {geometry.bands.map((band,i)=><polygon key={`band-${i}`} points={band.points} fill={band.color} opacity=".16"/>)}
         {paths.map((p, i) => <polyline key={i} points={p.points} fill="none" stroke={p.color} strokeWidth="2"/>)}
         {points.filter((_, i) => points.length < 100 || i % 10 === 0).map((p, i) => <circle key={i} cx={p.x} cy={p.y} r="2" fill={p.color}/>)}
         <g fill="currentColor" fontSize="14">
@@ -34,7 +35,7 @@ type Inspection = {series: TimeSeries; geometry: SeriesGeometry; index: number; 
 
 /** Shared inspection for any XY series, in both card and expanded views. */
 export function SeriesPlot({series, onExpand}: {series: TimeSeries; onExpand?: () => void}) {
-    const geometry = useMemo(() => seriesGeometry(series.points), [series.points]);
+    const geometry = useMemo(() => seriesGeometry(series.points,series.confidence_interval), [series.points,series.confidence_interval]);
     const [inspection, inspect] = useState<Inspection | null>(null);
     const [placement, place] = useState<{inspection: Inspection; left: number; top: number} | null>(null);
     const host = useRef<HTMLDivElement>(null), svg = useRef<SVGSVGElement>(null), tooltip = useRef<HTMLDivElement>(null);

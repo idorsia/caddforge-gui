@@ -13,6 +13,7 @@ from caddforge.config import BaseConfig
 from caddforge.core.execution import submit_workflow
 from caddforge.core.execution_state import ExecutionUncertainError, submission_lock
 from caddforge.core.filesystem import atomic_write_json, copy_verified
+from caddforge.core.reporting import read_progress
 from caddforge.core.job import Job
 from caddforge.core.job_registry import child_job_counts, get_job, query_jobs
 from caddforge.core.job_restart import restart_recorded_job
@@ -22,17 +23,29 @@ from caddforge.gui import GuiExtensionSpec, GuiToolSpec
 from caddforge.plugins import ToolSpec, get_tool
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator
 from pydantic.fields import PydanticUndefined
 
 from .config import GuiConfig
 from .plugin_runtime import store_upload
 
 
+class PreparationRequest(BaseModel):
+    enabled: bool = False
+    config: dict[str, Any] = Field(default_factory=dict)
+    compute: dict[str, Any] | None = None
+
+
 class ConfigRequest(BaseModel):
     """A complete draft expressed in the tool's existing configuration schema."""
 
     config: dict[str, Any] = Field(default_factory=dict)
+    preparations: dict[str, dict[str, Any]] = Field(default_factory=dict, max_length=20)
+
+    @field_validator("preparations")
+    @classmethod
+    def validate_preparation_requests(cls, value):
+        return {key: PreparationRequest.model_validate(item).model_dump() for key, item in value.items()}
 
 
 class ProgressRequest(BaseModel):
@@ -81,6 +94,15 @@ class RestartRequest(BaseModel):
     idempotency_key: str = Field(min_length=16, max_length=200)
 
 
+class FieldValidationRequest(BaseModel):
+    field: str
+    value: Any
+
+
+class ResumeRequest(RestartRequest):
+    fingerprint: str = Field(min_length=64, max_length=64)
+
+
 class SubmissionRequest(ConfigRequest):
     """One durable submission intent; retries must retain its idempotency key."""
 
@@ -99,6 +121,8 @@ class Workbench:
                 if descriptor.tool_id in self.tools:
                     raise ValueError(f"Duplicate GUI tool: {descriptor.tool_id}")
                 self.tools[descriptor.tool_id] = (descriptor, extension)
+        from .pipeline_gui import pipeline_spec
+        self.tools["pipeline/run"] = (pipeline_spec(), extensions[0] if extensions else None)
 
     def resolve(self, section: str, name: str) -> tuple[GuiToolSpec, GuiExtensionSpec, ToolSpec]:
         """Resolve only explicitly exposed tools, through the core registry."""
@@ -112,11 +136,15 @@ class Workbench:
             raise HTTPException(503, f"Tool is unavailable: {error}") from error
         return entry[0], entry[1], tool
 
-    def descriptor(self, section: str, name: str) -> dict[str, Any]:
+    def descriptor(self, section: str, name: str, *, include_preparations: bool = True) -> dict[str, Any]:
         """Generate defaults and schema from the model, never from examples."""
         descriptor, extension, tool = self.resolve(section, name)
         schema = tool.config_cls.model_json_schema()
         properties = schema.get("properties", {})
+        if set(descriptor.fixed_fields) - properties.keys():
+            raise ValueError("Unknown fixed GUI configuration field")
+        if set(descriptor.fixed_fields) & BaseConfig.model_fields.keys():
+            raise ValueError("Tools cannot fix host compute or job configuration fields")
         groups = [asdict(group) for group in descriptor.groups]
         for group in groups:
             if any(key not in properties for key in group["show_when"]):
@@ -137,6 +165,11 @@ class Workbench:
                 or not (Path(extension.frontend_dir) / editor.module).is_file()
             ):
                 raise ValueError(f"Missing editor module in {descriptor.tool_id}:{editor.module}")
+        input_choices = [asdict(choice) for choice in descriptor.input_choices]
+        for choice in input_choices:
+            for alternative in choice["alternatives"]:
+                if any(key not in properties for key in alternative["fields"]):
+                    raise ValueError("Unknown input alternative field")
         defaults = {}
         for field_name, model_field in tool.config_cls.model_fields.items():
             value = model_field.get_default(call_default_factory=True)
@@ -153,6 +186,7 @@ class Workbench:
                     + f"/static/ext/{extension.plugin_id}/{editor.module}",
                 }
             )
+        from .preparations import descriptors as preparation_descriptors
         return {
             "tool_id": descriptor.tool_id,
             "title": descriptor.title,
@@ -163,6 +197,10 @@ class Workbench:
             "schema": schema,
             "defaults": defaults,
             "groups": groups,
+            "input_choices": input_choices,
+            "terminal_diagnostics": descriptor.terminal_diagnostics,
+            "resumable": getattr(tool.plugin, "resume_spec", None) is not None,
+            "preparations": preparation_descriptors(self, descriptor, tool) if include_preparations else [],
             "results": [asdict(view) for view in descriptor.results],
             "result_actions": [
                 {"id": action.id, "title": action.title, "target_tool_id": action.target_tool_id}
@@ -177,7 +215,7 @@ class Workbench:
                 for key in BaseConfig.model_fields
                 if key not in {"run_directory", "registry_path", "job_name"}
             ],
-            "managed_fields": ["run_directory", "registry_path"],
+            "managed_fields": ["run_directory", "registry_path", *descriptor.fixed_fields],
         }
 
     def validate(
@@ -187,6 +225,9 @@ class Workbench:
         descriptor, _, tool = self.resolve(section, name)
         data = dict(payload)
         editor_state = data.pop("__gui_editor_state", {})
+        data.pop("__gui_input_choices", None)
+        data.pop("__gui_preparations", None)
+        data.pop("__gui_source_job_ids", None)
         for editor in descriptor.editors:
             if (
                 isinstance(editor_state, dict)
@@ -203,7 +244,14 @@ class Workbench:
         data["registry_path"] = str(self.config.registry_path.expanduser().resolve())
         data["run_directory"] = None
         if descriptor.config_preparer is not None:
-            data = descriptor.config_preparer(data, state_root=self.state_root)
+            try:
+                data = descriptor.config_preparer(data, state_root=self.state_root)
+            except ValueError as error:
+                return None, [{"loc": [], "msg": str(error)}]
+        for key, value in descriptor.fixed_fields.items():
+            if key in data and data[key] != value:
+                return None, [{"loc": [key], "msg": "This field is fixed by the selected GUI operation; use the corresponding tool or job action"}]
+            data[key] = value
         try:
             validated = tool.config_cls.model_validate(data)
         except ValidationError as error:
@@ -284,7 +332,7 @@ class Workbench:
         directory = self.state_root / "submissions" / identity
         fingerprint = hashlib.sha256(
             json.dumps(
-                {"tool": descriptor.tool_id, "config": payload.config},
+                {"tool": descriptor.tool_id, "config": payload.config, "preparations": payload.preparations},
                 sort_keys=True,
                 separators=(",", ":"),
                 allow_nan=False,
@@ -297,6 +345,10 @@ class Workbench:
                 if prior is not None:
                     return prior
                 cfg, errors = self.validate(section, name, payload.config)
+                if errors:
+                    raise HTTPException(422, {"errors": errors})
+                from . import preparations
+                prepared_stages, errors = preparations.validate(self, section, name, cfg, payload.preparations)
                 if errors:
                     raise HTTPException(422, {"errors": errors})
                 availability = detect_available_backends()
@@ -321,14 +373,26 @@ class Workbench:
                     "phase": "preparing",
                 }
                 atomic_write_json(record_path, record)
-                workflow = tool.workflow_cls(cfg)
+                combined = bool(prepared_stages)
+                if combined:
+                    cfg, workflow = preparations.compile_workflow(self, section, name, cfg, prepared_stages)
+                else:
+                    workflow = tool.workflow_cls(cfg)
 
                 def prepared(job: Job) -> None:
-                    job.tool_name = name
-                    job.metadata["section"] = section
+                    job.tool_name = "run" if combined else name
+                    job.metadata["section"] = "pipeline" if combined else section
                     job.metadata["gui_contract_version"] = descriptor.contract_version
-                    self._retain_uploads(cfg, job)
-                    if descriptor.job_preparer is not None:
+                    source_ids = payload.config.get("__gui_source_job_ids", [])
+                    if not isinstance(source_ids, list) or len(source_ids) > 50:
+                        raise ValueError("Invalid source provenance")
+                    job.metadata["source_job_ids"] = source_ids
+                    if combined:
+                        preparations.retain_inputs(self, cfg, job)
+                    else:
+                        self._retain_uploads(cfg, job)
+                        self._retain_sources(cfg, job)
+                    if not combined and descriptor.job_preparer is not None:
                         descriptor.job_preparer(cfg, job)
                     workflow.config = cfg
                     record.update(job_id=job.id, phase="prepared")
@@ -342,7 +406,7 @@ class Workbench:
                         runs_root=self.config.runs_root,
                         registry_path=self.config.registry_path,
                         local_async=cfg.backend == "local",
-                        input_ports=tuple(getattr(tool.plugin, "input_ports", ())),
+                        input_ports=() if combined else tuple(getattr(tool.plugin, "input_ports", ())),
                         prepared_job_callback=prepared,
                     )
                 except JobPreparationError as error:
@@ -353,6 +417,14 @@ class Workbench:
                 return job
         except ExecutionUncertainError as error:
             raise HTTPException(409, str(error)) from error
+
+    def _retain_sources(self, cfg: BaseModel, job: Job) -> None:
+        from caddforge.core.job_restart import rebase_restart_bound_paths
+        for identifier in job.metadata.get("source_job_ids", []):
+            source = get_job(identifier, registry_path=self.config.registry_path)
+            if source is None or not source.run_directory or not Path(source.run_directory).resolve().is_relative_to(self.config.runs_root.resolve()):
+                raise ValueError("Source job is outside the workspace or unavailable")
+            rebase_restart_bound_paths(cfg, old_run_dir=Path(source.run_directory), new_run_dir=Path(job.run_directory) / "retained-sources" / identifier)
 
     def _retain_uploads(self, cfg: BaseModel, job: Job) -> None:
         """Copy staged uploads into the job using verified shared copy helpers."""
@@ -440,6 +512,8 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
     def catalog() -> dict[str, Any]:
         items = []
         for descriptor, _ in workbench.tools.values():
+            if not descriptor.catalog_visible:
+                continue
             items.append(
                 {
                     key: value
@@ -447,8 +521,10 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
                     if key
                     not in {
                         "result_actions",
+                        "preparations",
                         "analysis_adapter",
                         "config_preparer",
+                        "review_adapter",
                         "job_preparer",
                         "groups",
                         "editors",
@@ -548,11 +624,43 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
     @router.post("/gui/tools/{section}/{name}/validate")
     def validate(section: str, name: str, payload: ConfigRequest) -> dict[str, Any]:
         cfg, errors = workbench.validate(section, name, payload.config)
+        prepared = []
+        if cfg is not None:
+            from .preparations import validate as validate_preparations
+            prepared, issues = validate_preparations(workbench, section, name, cfg, payload.preparations)
+            errors.extend(issues)
         return {
             "valid": not errors,
             "errors": errors,
             "config": cfg.model_dump(mode="json") if cfg is not None else None,
+            "review": workbench.resolve(section, name)[0].review_adapter(cfg) if cfg is not None and workbench.resolve(section, name)[0].review_adapter else None,
+            "preparations": {spec.id: {"enabled": True, "config": prep.model_dump(mode="json"), "compute": payload.preparations[spec.id].get("compute")} for spec, prep, _ in prepared},
+            "preparation_review": [{"title": spec.title, "tool_id": spec.tool_id, "config": prep.model_dump(mode="json"), "compute_inherited": not payload.preparations[spec.id].get("compute")} for spec, prep, _ in prepared],
         }
+
+    @router.post("/gui/tools/{section}/{name}/preparation-options")
+    def preparation_options(section: str, name: str, payload: ConfigRequest):
+        from .preparations import options
+        return {"items": options(workbench, section, name, payload.config)}
+
+    @router.post("/gui/tools/{section}/{name}/validate-field")
+    def validate_field(section: str, name: str, payload: FieldValidationRequest):
+        descriptor, _, tool = workbench.resolve(section, name)
+        if (
+            payload.field not in tool.config_cls.model_fields
+            or payload.field in BaseConfig.model_fields
+            or payload.field in descriptor.fixed_fields
+        ):
+            raise HTTPException(422, "Unknown editable scientific field")
+        try:
+            field = tool.config_cls.model_fields[payload.field]
+            value = TypeAdapter(field.rebuild_annotation()).validate_python(payload.value)
+            return {"valid": True, "value": jsonable_encoder(value), "errors": []}
+        except ValidationError as error:
+            errors = error.errors(include_context=False, include_url=False)
+            for item in errors:
+                item["loc"] = [payload.field, *item["loc"]]
+            return {"valid": False, "errors": jsonable_encoder(errors)}
 
     @router.post("/gui/tools/{section}/{name}/submit")
     def submit(section: str, name: str, payload: SubmissionRequest) -> dict[str, Any]:
@@ -595,6 +703,9 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
                     if filename.endswith("json")
                     else yaml.safe_load(path.read_text())
                 )
+                if job.metadata.get("job_kind") == "pipeline" and data.get("source_tool_id"):
+                    from .preparations import configuration_draft
+                    return configuration_draft(workbench, data, job)
                 return {
                     "tool_id": f"{job.metadata.get('section', '')}/{job.tool_name}",
                     "config": data,
@@ -626,7 +737,7 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
             ]
         return {
             "items": [
-                _job_to_summary(child, include_metadata=False)
+                {**_job_to_summary(child, include_metadata=False), "progress": read_progress(child)}
                 for child in children
                 if child is not None
             ],

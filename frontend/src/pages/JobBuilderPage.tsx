@@ -1,9 +1,13 @@
+import { PreparationSetup } from '../components/PreparationSetup';
+import { computeProfiles } from '../lib/computeProfiles';
+import { createRoot } from 'react-dom/client';
+import { InputAlternatives } from '../components/InputAlternatives';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiGet, ApiError, apiPost, postJson, withBase } from '../lib/api';
 import { useResource } from '../lib/hooks';
 import type { Backends, ConfigData, EditorSpec, FieldError, ToolDescriptor } from '../lib/types';
 import { createIntentId } from '../lib/ids';
-import { configYaml, fieldGroupVisible, fieldLabel } from '../lib/schema';
+import { concrete, configYaml, fieldGroupVisible, fieldLabel } from '../lib/schema';
 import { SchemaField } from '../components/SchemaForm';
 import { Button, downloadFile, Empty, Notice, ToolMark, Modal } from '../components/WorkbenchUI';
 import { Icon } from '../components/Icon';
@@ -37,8 +41,11 @@ type EditorContext = {
     errors: FieldError[];
     setBusy: (busy: boolean) => void;
     setDirty: (dirty: boolean) => void;
+    toolId: string;
+    mountField: (host:HTMLElement, path:Array<string|number>, options?:{getValue?:()=>unknown; onChange?:(value:unknown)=>void;title?:string})=>{update:()=>void;dispose:()=>void};
 };
-function SetupEditor({ editor, config, onChange, errors, onBusy, draftId }: {
+function SetupEditor({ editor, config, onChange, errors, onBusy, draftId, descriptor }: {
+    descriptor: ToolDescriptor;
     editor: EditorSpec;
     draftId: string;
     config: ConfigData;
@@ -52,6 +59,7 @@ function SetupEditor({ editor, config, onChange, errors, onBusy, draftId }: {
     }>();
     const [error, setError] = useState('');
     const current = useRef({ config, onChange, errors, onBusy });
+    const mountedFields = useRef(new Set<{update:()=>void;dispose:()=>void}>());
     current.current = { config, onChange, errors, onBusy };
     const context = useRef<EditorContext>();
     useEffect(() => {
@@ -63,7 +71,23 @@ function SetupEditor({ editor, config, onChange, errors, onBusy, draftId }: {
                 const [module, ui] = await Promise.all([import(/* @vite-ignore */ editor.module), import(/* @vite-ignore */ withBase('/static/assets/plugin_uikit.js'))]);
                 if (disposed || !host.current)
                     return;
-                context.current = { ...current.current, draftId, apiGet, apiPost, ui, signal: controller.signal, setBusy: current.current.onBusy, setDirty: (dirty: boolean) => current.current.onChange({ __gui_editor_state: { ...(current.current.config.__gui_editor_state as object || {}), [editor.id]: { dirty } } }) };
+                context.current = { ...current.current, draftId, toolId: descriptor.tool_id,
+                    mountField: (container, path, options={}) => {
+                        const root = createRoot(container);
+                        let disposed = false;
+                        const field = {update:()=>{
+                            if(disposed)return;
+                            let schema = descriptor.schema;
+                            for(const part of path){const resolved=concrete(schema,descriptor.schema);schema=typeof part==='number'?(resolved.items||{}):(resolved.properties?.[part]||{});}
+                            const value = options.getValue ? options.getValue() : path.reduce<unknown>((v,k)=>(v as Record<string,unknown>|undefined)?.[k],current.current.config);
+                            root.render(<SchemaField name={String(path.at(-1))} schema={{...schema,...(options.title?{title:options.title}:{})}} root={descriptor.schema} path={path} value={value} ports={descriptor.inputs} errors={current.current.errors} onBusy={current.current.onBusy} onChange={v=>{
+                                if(options.onChange)options.onChange(v);
+                                else{const top=String(path[0]);const data=structuredClone(current.current.config[top]||{});let parent=data as Record<string,unknown>;for(const k of path.slice(1,-1))parent=parent[k] as Record<string,unknown>;parent[String(path.at(-1))]=v;current.current.onChange({[top]:data});}
+                                field.update();
+                            }}/>);
+                        },dispose:()=>{if(!disposed){disposed=true;root.unmount();mountedFields.current.delete(field)}}};
+                        mountedFields.current.add(field);field.update();return field;
+                    }, apiGet, apiPost, ui, signal: controller.signal, setBusy: current.current.onBusy, setDirty: (dirty: boolean) => current.current.onChange({ __gui_editor_state: { ...(current.current.config.__gui_editor_state as object || {}), [editor.id]: { dirty } } }) };
                 const mounted = await module[editor.export](host.current, context.current);
                 if (disposed) {
                     mounted?.dispose?.();
@@ -76,12 +100,13 @@ function SetupEditor({ editor, config, onChange, errors, onBusy, draftId }: {
                     setError((e as Error).message);
             }
         })();
-        return () => { disposed = true; controller.abort(); instance.current?.dispose?.(); instance.current = undefined; host.current?.replaceChildren(); };
+        return () => { disposed = true; controller.abort(); instance.current?.dispose?.(); mountedFields.current.forEach(field=>field.dispose()); instance.current = undefined; host.current?.replaceChildren(); };
     }, [editor.module, editor.export, draftId]);
     useEffect(() => {
         if (context.current) {
             Object.assign(context.current, { config, onChange, errors });
             instance.current?.update?.(context.current);
+            mountedFields.current.forEach(field=>field.update());
         }
     }, [config, onChange, errors]);
     return <>{error && <Notice tone="error">Editor unavailable: {error}</Notice>}<div className="specialized-editor" ref={host}/></>;
@@ -94,6 +119,7 @@ export function JobBuilderPage({ toolId, step, onNavigate }: {
     const resource = useResource<ToolDescriptor>(`/api/v1/gui/tools/${toolId}`), backends = useResource<Backends>('/api/v1/gui/backends');
     const descriptor = resource.data?.tool_id === toolId ? resource.data : null;
     const [config, setConfig] = useState<ConfigData>({}), [ready, setReady] = useState(false), [errors, setErrors] = useState<FieldError[]>([]), [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [ioCount, setIoCount] = useState(0), [saved, setSaved] = useState(true), [validated, setValidated] = useState(false);
+    const [review, setReview] = useState<{rows:Record<string,unknown>;warnings:string[]}|null>(null);
     const [profileDialog, setProfileDialog] = useState(false), [profileName, setProfileName] = useState(''), [profileError, setProfileError] = useState('');
     const importInput = useRef<HTMLInputElement>(null);
     const draftIdentity = useRef(createIntentId());
@@ -144,7 +170,7 @@ export function JobBuilderPage({ toolId, step, onNavigate }: {
     const onBusy = useCallback((value: boolean) => setIoCount(n => Math.max(0, n + (value ? 1 : -1))), []);
     const steps = descriptor ? ['inputs', ...descriptor.editors.map(e => e.id), 'method', 'compute', 'review'] : ['inputs', 'method', 'compute', 'review'];
     const current = steps.includes(step) ? step : 'inputs', index = steps.indexOf(current);
-    const inputKeys = useMemo(() => new Set(descriptor?.inputs.map(p => p.config_field) || []), [descriptor]);
+    const inputKeys = useMemo(() => new Set(descriptor?.inputs.filter(p=>!descriptor.managed_fields.includes(p.config_field)&&!descriptor.editors.some(e=>e.config_fields.includes(p.config_field))).map(p => p.config_field) || []), [descriptor]);
     const managed = new Set(descriptor?.managed_fields || []), compute = new Set(descriptor?.compute_fields || []);
     const schema = descriptor?.schema;
     const properties = schema?.properties || {};
@@ -158,11 +184,14 @@ export function JobBuilderPage({ toolId, step, onNavigate }: {
                 valid: boolean;
                 errors: FieldError[];
                 config: ConfigData | null;
-            }>(`/api/v1/gui/tools/${toolId}/validate`, { config: configRef.current }, request.current.signal);
+                review?: {rows:Record<string,unknown>;warnings:string[]};
+                preparations?:Record<string,unknown>;
+            }>(`/api/v1/gui/tools/${toolId}/validate`, { config: configRef.current, preparations: configRef.current.__gui_preparations||{} }, request.current.signal);
             setErrors(result.errors);
+            setReview(result.review||null);
             setValidated(result.valid);
             if (result.valid && result.config) {
-                const normalized = { ...result.config };
+                const normalized:ConfigData = { ...result.config, ...Object.fromEntries(Object.entries(configRef.current).filter(([key])=>key.startsWith("__gui_"))), __gui_preparations:{...(configRef.current.__gui_preparations as object||{}),...result.preparations} };
                 delete normalized.registry_path;
                 delete normalized.run_directory;
                 setConfig(normalized);
@@ -203,7 +232,7 @@ export function JobBuilderPage({ toolId, step, onNavigate }: {
                 item: {
                     job_id: string;
                 };
-            }>(`/api/v1/gui/tools/${toolId}/submit`, { config: configRef.current, idempotency_key: submissionIntent }, controller.signal);
+            }>(`/api/v1/gui/tools/${toolId}/submit`, { config: configRef.current, preparations: configRef.current.__gui_preparations||{}, idempotency_key: submissionIntent }, controller.signal);
             if (controller.signal.aborted)
                 return;
             clearDraft(toolId, submissionIntent);
@@ -227,28 +256,15 @@ export function JobBuilderPage({ toolId, step, onNavigate }: {
     const renderFields = (keys: string[]) => keys.map(key => properties[key] && <SchemaField key={key} name={key} schema={properties[key]} root={schema} value={config[key]} required={schema.required?.includes(key)} errors={errors} ports={descriptor.inputs} port={descriptor.inputs.find(p => p.config_field === key)} onBusy={onBusy} onChange={value => change({ [key]: value })}/>);
     const visible = (g: ToolDescriptor['groups'][number]) => fieldGroupVisible(g, config);
     const inputGroups = descriptor.groups.filter(g => g.step === 'inputs');
-    const assignedInputs = new Set(inputGroups.flatMap(g => g.fields));
+    const choiceKeys = new Set(descriptor.input_choices?.flatMap(c=>c.alternatives.flatMap(a=>a.fields))||[]);
+    const assignedInputs = new Set([...inputGroups.flatMap(g => g.fields), ...choiceKeys]);
     const methodGroups = descriptor.groups.filter(g => g.step === 'method' && !g.advanced && visible(g));
-    const grouped = new Set(descriptor.groups.filter(g => g.step === 'method' && !g.advanced).flatMap(g => g.fields));
-    const advanced = Object.keys(properties).filter(key => !inputKeys.has(key) && !managed.has(key) && !compute.has(key) && key !== 'job_name' && !grouped.has(key));
+    const advancedGroups=descriptor.groups.filter(g=>g.step==='method'&&g.advanced&&visible(g));
+    const grouped = new Set(descriptor.groups.filter(g => g.step === 'method').flatMap(g => g.fields));
+    const advanced = Object.keys(properties).filter(key => !inputKeys.has(key) && !managed.has(key) && !compute.has(key) && key !== 'job_name' && !grouped.has(key) && !descriptor.editors.some(e=>e.config_fields.includes(key)) && !choiceKeys.has(key) && !assignedInputs.has(key));
     const profile = (name: string) => {
-        if (name === 'gpu')
-            change({ backend: 'slurm', slurm_cpus_per_task: 8, slurm_time: '02:00:00', sbatch_options: ['--gres=gpu:1', '--mem=32G'] });
-        else if (name === 'cpu')
-            change({ backend: 'slurm', slurm_cpus_per_task: 16, slurm_time: '04:00:00', sbatch_options: ['--mem=64G'] });
-        else {
-            try {
-                const profiles = JSON.parse(localStorage.getItem('caddforge:compute-profiles') || '[]');
-                const selected = profiles.find((p: {
-                    name: string;
-                }) => p.name === name);
-                if (selected)
-                    change(selected.config);
-            }
-            catch {
-                setMessage('Unable to read saved compute profiles.');
-            }
-        }
+        const selected=computeProfiles().find(p=>p.name===name);
+        if(selected)change(selected.config);
     };
     const computePrimary = ['slurm_partition', 'slurm_account', 'slurm_time', 'slurm_cpus_per_task', 'slurm_nodes', 'slurm_ntasks'];
     const saveProfile = () => {
@@ -291,7 +307,7 @@ export function JobBuilderPage({ toolId, step, onNavigate }: {
             finally {
                 setBusy(false);
             }
-        }}/><Button kind="sm" icon="upload" disabled={busy || ioCount > 0} onClick={() => importInput.current?.click()}>Import YAML / JSON</Button><span className="saved"><Icon name={saved ? 'check' : 'info'}/>{saved ? 'Draft saved' : 'Draft kept in this session'}</span></div><div className="stepper" aria-label="Job setup steps">{steps.map((item, i) => <React.Fragment key={item}>{i > 0 && <span className="step-line"/>}<button disabled={ioCount > 0 || busy} className={`step ${i === index ? 'active' : i < index ? 'complete' : ''}`} aria-current={i === index ? 'step' : undefined} onClick={() => onNavigate(`/new/${toolId}/${item}`)}><span className="step-circle">{i < index ? <Icon name="check"/> : i + 1}</span>{descriptor.editors.find(e => e.id === item)?.title || item[0].toUpperCase() + item.slice(1)}</button></React.Fragment>)}</div>{message && <div style={{ marginBottom: 17 }}><Notice tone="error">{message}</Notice></div>}<div className={`builder-grid ${editor ? 'wide' : ''}`}><div><section className="panel"><div className="panel-head"><div><h2>{current === 'inputs' ? 'Choose your inputs' : current === 'compute' ? 'Choose where to run' : current === 'review' ? 'Review your job' : editor ? editor.title : 'Define the calculation'}</h2><p>{current === 'compute' ? 'The same compute settings for every tool.' : current === 'review' ? 'Validate the resolved configuration before submitting.' : descriptor.description}</p></div>{current === 'review' && <Button kind="sm" icon="download" onClick={() => downloadFile(`${toolId.replace('/', '-')}.yaml`, configYaml(Object.fromEntries(Object.entries(config).filter(([key]) => !key.startsWith('__gui_')))), 'text/yaml')}>Export YAML</Button>}</div><div className="panel-body">{current === 'inputs' && <div className="fields">{inputGroups.filter(g => !g.advanced && visible(g)).map(g => <section className="field full" key={g.title}><h3>{g.title}</h3>{g.description && <p className="muted small">{g.description}</p>}<div className="fields">{renderFields(g.fields)}</div></section>)}{renderFields([...inputKeys].filter(k => !assignedInputs.has(k)))}{inputGroups.filter(g => g.advanced && visible(g)).map(g => <details className="advanced field full" key={g.title}><summary>{g.title}</summary><div className="fields">{renderFields(g.fields)}</div></details>)}{!inputKeys.size && <Notice>This tool has no declared file inputs. Continue to its method settings.</Notice>}</div>}{current === 'method' && <>{methodGroups.map(group => <section key={group.title} style={{ marginBottom: 23 }}><h3 style={{ marginBottom: 15 }}>{group.title}</h3>{group.description && <p className="muted small">{group.description}</p>}<div className="fields">{renderFields(group.fields)}</div></section>)}{!methodGroups.length && <div className="fields">{renderFields(advanced.slice(0, 8))}</div>}<details className="advanced"><summary>Advanced method settings <span className="muted small">All remaining configuration fields</span></summary><div className="fields">{renderFields(methodGroups.length ? advanced : advanced.slice(8))}</div></details></>}{current === 'compute' && <><div className="backend-cards">{descriptor.backends.map(backend => <button key={backend} className={`backend-card ${config.backend === backend ? 'active' : ''}`} disabled={!backends.data?.available.includes(backend)} onClick={() => change({ backend })} title={backends.data?.details[backend]?.reason || ''}><Icon name={backend === 'local' ? 'monitor' : 'server'}/><span><strong>{backend === 'local' ? 'Local machine' : 'Slurm cluster'}</strong><small>{backends.data?.details[backend]?.reason || (backend === 'local' ? 'Use this machine’s resources' : 'Submit to the scheduler')}</small></span><i className="radio-dot"/></button>)}</div>{backends.error && <Notice tone="warning">{backends.error}</Notice>}{config.backend === 'slurm' && <><div className="compute-profile"><Icon name="sliders"/><div><h4>Compute profile</h4><p className="muted small">Reuse a resource setup across tools.</p></div><select aria-label="Compute profile" defaultValue="" onChange={e => { profile(e.target.value); e.target.value = ''; }}><option value="">Apply a profile…</option><option value="gpu">GPU · short</option><option value="cpu">CPU · standard</option>{(() => {
+        }}/><Button kind="sm" icon="upload" disabled={busy || ioCount > 0} onClick={() => importInput.current?.click()}>Import YAML / JSON</Button><span className="saved"><Icon name={saved ? 'check' : 'info'}/>{saved ? 'Draft saved' : 'Draft kept in this session'}</span></div><div className="stepper" aria-label="Job setup steps">{steps.map((item, i) => <React.Fragment key={item}>{i > 0 && <span className="step-line"/>}<button disabled={ioCount > 0 || busy} className={`step ${i === index ? 'active' : i < index ? 'complete' : ''}`} aria-current={i === index ? 'step' : undefined} onClick={() => onNavigate(`/new/${toolId}/${item}`)}><span className="step-circle">{i < index ? <Icon name="check"/> : i + 1}</span>{descriptor.editors.find(e => e.id === item)?.title || item[0].toUpperCase() + item.slice(1)}</button></React.Fragment>)}</div>{message && <div style={{ marginBottom: 17 }}><Notice tone="error">{message}</Notice></div>}<div className={`builder-grid ${editor ? 'wide' : ''}`}><div><section className="panel"><div className="panel-head"><div><h2>{current === 'inputs' ? 'Choose your inputs' : current === 'compute' ? 'Choose where to run' : current === 'review' ? 'Review your job' : editor ? editor.title : 'Define the calculation'}</h2><p>{current === 'compute' ? 'The same compute settings for every tool.' : current === 'review' ? 'Validate the resolved configuration before submitting.' : descriptor.description}</p></div>{current === 'review' && <Button kind="sm" icon="download" onClick={() => downloadFile(`${toolId.replace('/', '-')}.yaml`, configYaml(Object.fromEntries(Object.entries(config).filter(([key]) => !key.startsWith('__gui_')))), 'text/yaml')}>Export YAML</Button>}</div><div className="panel-body">{current === 'inputs' && <div className="fields">{descriptor.input_choices?.map(choice=><InputAlternatives key={choice.id} choice={choice} config={config} onChange={change} renderFields={renderFields}/>)}{inputGroups.filter(g => !g.advanced && visible(g)).map(g => <section className="field full" key={g.title}><h3>{g.title}</h3>{g.description && <p className="muted small">{g.description}</p>}<div className="fields">{renderFields(g.fields)}</div></section>)}{renderFields([...inputKeys].filter(k => !assignedInputs.has(k)))}{inputGroups.filter(g => g.advanced && visible(g)).map(g => <details className="advanced field full" key={g.title}><summary>{g.title}</summary><div className="fields">{renderFields(g.fields)}</div></details>)}<PreparationSetup descriptor={descriptor} config={config} onChange={change} onBusy={onBusy} errors={errors}/>{!inputKeys.size && <Notice>This tool has no declared file inputs. Continue to its method settings.</Notice>}</div>}{current === 'method' && <>{methodGroups.map(group => <section key={group.title} style={{ marginBottom: 23 }}><h3 style={{ marginBottom: 15 }}>{group.title}</h3>{group.description && <p className="muted small">{group.description}</p>}<div className="fields">{renderFields(group.fields)}</div></section>)}{advancedGroups.map(group=><details className="advanced" key={group.title}><summary>{group.title}</summary>{group.description&&<p className="muted small">{group.description}</p>}<div className="fields">{renderFields(group.fields)}</div></details>)}{!methodGroups.length && <div className="fields">{renderFields(advanced.slice(0, 8))}</div>}<details className="advanced"><summary>Advanced method settings <span className="muted small">All remaining configuration fields</span></summary><div className="fields">{renderFields(methodGroups.length ? advanced : advanced.slice(8))}</div></details></>}{current === 'compute' && <><div className="backend-cards">{descriptor.backends.map(backend => <button key={backend} className={`backend-card ${config.backend === backend ? 'active' : ''}`} disabled={!backends.data?.available.includes(backend)} onClick={() => change({ backend })} title={backends.data?.details[backend]?.reason || ''}><Icon name={backend === 'local' ? 'monitor' : 'server'}/><span><strong>{backend === 'local' ? 'Local machine' : 'Slurm cluster'}</strong><small>{backends.data?.details[backend]?.reason || (backend === 'local' ? 'Use this machine’s resources' : 'Submit to the scheduler')}</small></span><i className="radio-dot"/></button>)}</div>{backends.error && <Notice tone="warning">{backends.error}</Notice>}{config.backend === 'slurm' && <><div className="compute-profile"><Icon name="sliders"/><div><h4>Compute profile</h4><p className="muted small">Reuse a resource setup across tools.</p></div><select aria-label="Compute profile" defaultValue="" onChange={e => { profile(e.target.value); e.target.value = ''; }}><option value="">Apply a profile…</option><option value="gpu">GPU · short</option><option value="cpu">CPU · standard</option>{(() => {
                     try {
                         return JSON.parse(localStorage.getItem('caddforge:compute-profiles') || '[]').map((p: {
                             name: string;
@@ -300,6 +316,6 @@ export function JobBuilderPage({ toolId, step, onNavigate }: {
                     catch {
                         return [];
                     }
-                })()}</select></div><div className="fields">{renderFields(computePrimary)}</div><div className="section-break"><div className="fields">{renderFields(['sbatch_options'])}</div><p className="muted small">GPU and memory requests use scheduler options such as --gres=gpu:1 and --mem=32G.</p></div></>}<details className="advanced"><summary>{config.backend === 'slurm' ? 'Environment and advanced compute settings' : 'Job and runtime settings'}</summary><div className="fields">{renderFields([...compute].filter(key => key !== 'backend' && (config.backend === 'slurm' ? !computePrimary.includes(key) && key !== 'sbatch_options' : !key.startsWith('slurm_') && key !== 'sbatch_options')))}</div></details>{config.backend === 'slurm' && <Button kind="sm quiet" icon="plus" onClick={() => { setProfileError(''); setProfileDialog(true); }}>Save compute profile</Button>}</>}{editor && <SetupEditor draftId={draftIdentity.current} editor={editor} config={config} onChange={change} errors={errors} onBusy={onBusy}/>} {current === 'review' && <><div className="review-grid">{[['Inputs', [...inputKeys]], ['Method', Object.keys(config).filter(k => !inputKeys.has(k) && !compute.has(k) && !managed.has(k) && k !== 'job_name' && !k.startsWith('__gui_'))], ['Compute', ['backend', ...computePrimary, 'sbatch_options']]].map(([title, keys]) => <section className="review-item" key={String(title)}><h4>{String(title).toUpperCase()}</h4><dl className="definition-list">{(keys as string[]).filter(k => config[k] !== null && config[k] !== undefined).map(k => <React.Fragment key={k}><dt>{fieldLabel(k, properties[k]?.title)}</dt><dd>{typeof config[k] === 'object' ? JSON.stringify(config[k]) : String(config[k])}</dd></React.Fragment>)}</dl></section>)}</div><div className="section-break"><h3>Configuration validation</h3>{busy ? <p className="muted">Validating…</p> : validated ? <div className="validation-line"><Icon name="circleCheck"/>Configuration validated with {descriptor.title}’s model.</div> : <Button kind="sm" icon="refresh" onClick={() => void validate()}>Validate configuration</Button>}{errors.map((error, i) => <div key={i} style={{ marginTop: 9 }}><Notice tone="error"><strong>{error.loc.join('.') || 'Configuration'}</strong>: {error.msg}</Notice></div>)}</div><details className="advanced"><summary>View complete configuration</summary><pre className="code">{configYaml(Object.fromEntries(Object.entries(config).filter(([key]) => !key.startsWith('__gui_'))))}</pre></details></>}</div></section><div className="builder-footer"><Button icon="back" kind="quiet" onClick={() => onNavigate(index > 0 ? `/new/${toolId}/${steps[index - 1]}` : '/tools')}>{index > 0 ? 'Back' : 'All tools'}</Button><div className="flex"><span className="small muted">{ioCount ? 'Preparing inputs…' : current === 'review' ? 'Configuration is retained with the job.' : 'Changes saved automatically'}</span><Button icon={current === 'review' ? 'play' : 'arrow'} kind="primary" disabled={busy || ioCount > 0 || (current === 'review' && !validated)} onClick={() => current === 'review' ? void submit() : onNavigate(`/new/${toolId}/${steps[index + 1]}`)}>{busy ? 'Working…' : current === 'review' ? 'Submit job' : 'Continue'}</Button></div></div></div>{!editor && <aside className="panel builder-summary"><div className="summary-tool"><ToolMark icon={descriptor.icon}/><div><strong>{descriptor.title}</strong><small className="muted" style={{ display: 'block' }}>{descriptor.category}</small></div></div>{[['Inputs', [...inputKeys]], ['Compute', ['backend', 'slurm_partition', 'slurm_cpus_per_task']]].map(([title, keys]) => <div className="summary-section" key={String(title)}><h4>{String(title)}</h4>{(keys as string[]).filter(k => config[k] !== null && config[k] !== undefined && config[k] !== '').map(k => <div className="summary-line" key={k}><Icon name={inputKeys.has(k) ? 'file' : 'server'}/><div><strong>{typeof config[k] === 'object' ? JSON.stringify(config[k]) : String(config[k]).split(/[\\/]/).pop()}</strong><small>{fieldLabel(k, properties[k]?.title)}</small></div></div>)}</div>)}<div className="summary-section"><span className="small muted">Drafts stay in this browser.</span></div></aside>}</div>{profileDialog && <Modal title="Save compute profile" onClose={() => setProfileDialog(false)} actions={<><Button onClick={() => setProfileDialog(false)}>Cancel</Button><Button kind="primary" disabled={!profileName.trim()} onClick={saveProfile}>Save profile</Button></>}><div className="field"><label htmlFor="profile-name">Profile name</label><input id="profile-name" value={profileName} placeholder="e.g. GPU screening" onChange={e => setProfileName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter')
+                })()}</select></div><div className="fields">{renderFields(computePrimary)}</div><div className="section-break"><div className="fields">{renderFields(['sbatch_options'])}</div><p className="muted small">GPU and memory requests use scheduler options such as --gres=gpu:1 and --mem=32G.</p></div></>}<details className="advanced"><summary>{config.backend === 'slurm' ? 'Environment and advanced compute settings' : 'Job and runtime settings'}</summary><div className="fields">{renderFields([...compute].filter(key => key !== 'backend' && (config.backend === 'slurm' ? !computePrimary.includes(key) && key !== 'sbatch_options' : !key.startsWith('slurm_') && key !== 'sbatch_options')))}</div></details><PreparationSetup compute descriptor={descriptor} config={config} onChange={change} onBusy={onBusy} errors={errors}/>{config.backend === 'slurm' && <Button kind="sm quiet" icon="plus" onClick={() => { setProfileError(''); setProfileDialog(true); }}>Save compute profile</Button>}</>}{editor && <SetupEditor descriptor={descriptor} draftId={draftIdentity.current} editor={editor} config={config} onChange={change} errors={errors} onBusy={onBusy}/>} {current === 'review' && <><PreparationSetup review descriptor={descriptor} config={config} onChange={change} onBusy={onBusy} errors={errors}/>{review&&<section><dl className="definition-list">{Object.entries(review.rows).map(([key,value])=><React.Fragment key={key}><dt>{key}</dt><dd>{value===null?'Complete ensemble':typeof value==='object'?JSON.stringify(value):String(value)}</dd></React.Fragment>)}</dl>{review.warnings.map((w,i)=><Notice key={i}>{w}</Notice>)}</section>}<div className="review-grid">{[['Inputs', [...inputKeys]], ['Method', Object.keys(config).filter(k => !inputKeys.has(k) && !compute.has(k) && !managed.has(k) && k !== 'job_name' && !k.startsWith('__gui_'))], ['Compute', ['backend', ...computePrimary, 'sbatch_options']]].map(([title, keys]) => <section className="review-item" key={String(title)}><h4>{String(title).toUpperCase()}</h4><dl className="definition-list">{(keys as string[]).filter(k => config[k] !== null && config[k] !== undefined).map(k => <React.Fragment key={k}><dt>{fieldLabel(k, properties[k]?.title)}</dt><dd>{typeof config[k] === 'object' ? JSON.stringify(config[k]) : String(config[k])}</dd></React.Fragment>)}</dl></section>)}</div><div className="section-break"><h3>Configuration validation</h3>{busy ? <p className="muted">Validating…</p> : validated ? <div className="validation-line"><Icon name="circleCheck"/>Configuration validated with {descriptor.title}’s model.</div> : <Button kind="sm" icon="refresh" onClick={() => void validate()}>Validate configuration</Button>}{errors.map((error, i) => <div key={i} style={{ marginTop: 9 }}><Notice tone="error"><strong>{error.loc.join('.') || 'Configuration'}</strong>: {error.msg}</Notice></div>)}</div><details className="advanced"><summary>View complete configuration</summary><pre className="code">{configYaml(Object.fromEntries(Object.entries(config).filter(([key]) => !key.startsWith('__gui_'))))}</pre></details></>}</div></section><div className="builder-footer"><Button icon="back" kind="quiet" onClick={() => onNavigate(index > 0 ? `/new/${toolId}/${steps[index - 1]}` : '/tools')}>{index > 0 ? 'Back' : 'All tools'}</Button><div className="flex"><span className="small muted">{ioCount ? 'Preparing inputs…' : current === 'review' ? 'Configuration is retained with the job.' : 'Changes saved automatically'}</span><Button icon={current === 'review' ? 'play' : 'arrow'} kind="primary" disabled={busy || ioCount > 0 || (current === 'review' && !validated)} onClick={() => current === 'review' ? void submit() : onNavigate(`/new/${toolId}/${steps[index + 1]}`)}>{busy ? 'Working…' : current === 'review' ? 'Submit job' : 'Continue'}</Button></div></div></div>{!editor && <aside className="panel builder-summary"><div className="summary-tool"><ToolMark icon={descriptor.icon}/><div><strong>{descriptor.title}</strong><small className="muted" style={{ display: 'block' }}>{descriptor.category}</small></div></div>{[['Inputs', [...inputKeys]], ['Compute', ['backend', 'slurm_partition', 'slurm_cpus_per_task']]].map(([title, keys]) => <div className="summary-section" key={String(title)}><h4>{String(title)}</h4>{(keys as string[]).filter(k => config[k] !== null && config[k] !== undefined && config[k] !== '').map(k => <div className="summary-line" key={k}><Icon name={inputKeys.has(k) ? 'file' : 'server'}/><div><strong>{typeof config[k] === 'object' ? JSON.stringify(config[k]) : String(config[k]).split(/[\\/]/).pop()}</strong><small>{fieldLabel(k, properties[k]?.title)}</small></div></div>)}</div>)}<div className="summary-section"><span className="small muted">Drafts stay in this browser.</span></div></aside>}</div>{profileDialog && <Modal title="Save compute profile" onClose={() => setProfileDialog(false)} actions={<><Button onClick={() => setProfileDialog(false)}>Cancel</Button><Button kind="primary" disabled={!profileName.trim()} onClick={saveProfile}>Save profile</Button></>}><div className="field"><label htmlFor="profile-name">Profile name</label><input id="profile-name" value={profileName} placeholder="e.g. GPU screening" onChange={e => setProfileName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter')
         saveProfile(); }}/></div><p className="muted small">Reuse these compute settings in any tool.</p>{profileError && <Notice tone="error">{profileError}</Notice>}</Modal>}</>;
 }

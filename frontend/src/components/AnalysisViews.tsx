@@ -1,19 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { authHeaders, withBase } from '../lib/api';
 import type { Analysis } from '../lib/types';
-import { Button, Notice } from './WorkbenchUI';
+import { Button, Modal, Notice } from './WorkbenchUI';
 /** Authenticated image resources are released when the selected job changes. */
 export function AnalysisImage({ url, label }: {
     url: string;
     label: string;
 }) {
+    const [expanded,setExpanded]=useState(false);
     const [source, setSource] = useState(''), [error, setError] = useState('');
     useEffect(() => { const controller = new AbortController(); let objectUrl = ''; setError(''); setSource(''); void fetch(withBase(url), { headers: authHeaders(), signal: controller.signal }).then(async (response) => { if (!response.ok)
         throw new Error(`Plot unavailable (${response.status})`); const blob = await response.blob(); if (controller.signal.aborted)
         return; objectUrl = URL.createObjectURL(blob); setSource(objectUrl); }).catch(error => { if (!controller.signal.aborted)
         setError(error.message); }); return () => { controller.abort(); if (objectUrl)
         URL.revokeObjectURL(objectUrl); }; }, [url]);
-    return <figure className="panel analysis-image"><figcaption>{label}</figcaption>{error ? <Notice tone="error">{error}</Notice> : source ? <img src={source} alt={label}/> : <p className="muted">Loading plot…</p>}</figure>;
+    return <><figure className="panel analysis-image"><figcaption>{label}</figcaption>{error ? <Notice tone="error">{error}</Notice> : source ? <button className="text-link" aria-label={`Expand ${label}`} onClick={()=>setExpanded(true)}><img src={source} alt={label}/></button> : <p className="muted">Loading plot…</p>}</figure>{expanded&&source&&<Modal title={label} className="plot-modal" onClose={()=>setExpanded(false)} actions={<Button onClick={()=>setExpanded(false)}>Close</Button>}><img src={source} alt={label} style={{width:'100%',height:'auto'}}/></Modal>}</>;
 }
 /** Topology is read from the committed network; layout has no scientific meaning. */
 export function NetworkResults({ network }: {

@@ -8,14 +8,15 @@ export type SeriesPoint = PlotPosition & {sample: TimeSeries['points'][number]; 
 export type SeriesGeometry = {
     points: SeriesPoint[];
     paths: {points: string; color: string}[];
+    bands: {points: string; color: string}[];
     minX: number; maxX: number; minY: number; maxY: number;
     multipleSegments: boolean;
 };
 
-export function seriesGeometry(samples: TimeSeries['points']): SeriesGeometry | null {
+export function seriesGeometry(samples: TimeSeries['points'], intervals?:TimeSeries['confidence_interval']): SeriesGeometry | null {
     const finite = samples.filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
     if (!finite.length) return null;
-    const xs = finite.map(p => p[0]), ys = finite.map(p => p[1]);
+    const xs = finite.map(p => p[0]), ys = [...finite.map(p => p[1]), ...(intervals||[]).flatMap(p=>p||[]).filter(Number.isFinite)];
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
     const fraction = (v: number, min: number, max: number) => min === max ? .5
         : Number.isFinite(max - min) ? (v - min) / (max - min)
@@ -36,7 +37,18 @@ export function seriesGeometry(samples: TimeSeries['points']): SeriesGeometry | 
         points.push(point);
         path.points += `${point.x},${point.y} `;
     }
-    return {points, paths, minX, maxX, minY, maxY, multipleSegments: new Set(finite.map(p => p[2])).size > 1};
+    const bands: SeriesGeometry['bands']=[];
+    let upper:string[]=[], lower:string[]=[], bandSegment:number|undefined, color='';
+    const flush=()=>{if(upper.length)bands.push({points:[...upper,...lower.reverse()].join(' '),color});upper=[];lower=[];};
+    points.forEach(point=>{
+        const interval=intervals?.[samples.indexOf(point.sample)];
+        if(!interval||point.sample[2]!==bandSegment){flush();bandSegment=point.sample[2];color=point.color;}
+        if(interval){
+            const y=(v:number)=>SERIES_BOUNDS.bottom-fraction(v,minY,maxY)*(SERIES_BOUNDS.bottom-SERIES_BOUNDS.top);
+            upper.push(`${point.x},${y(interval[1])}`);lower.push(`${point.x},${y(interval[0])}`);
+        }
+    });flush();
+    return {points, paths, bands, minX, maxX, minY, maxY, multipleSegments: new Set(finite.map(p => p[2])).size > 1};
 }
 
 /** Use the SVG's real transform, including preserveAspectRatio letterboxing. */
@@ -80,7 +92,9 @@ export function seriesKeyboardIndex(key: string, current: number | null, count: 
 /** String conversion preserves the supplied numeric value without display rounding. */
 export function seriesPointDetails(series: TimeSeries, point: SeriesPoint, multipleSegments: boolean): string[] {
     const value = (name: string, number: number, unit: string) => `${name}: ${String(number)}${unit ? ` ${unit}` : ''}`;
+    const interval=series.confidence_interval?.[series.points.indexOf(point.sample)];
     return [value(series.x_label, point.sample[0], series.x_unit), value(series.y_label, point.sample[1], series.y_unit),
+        ...(interval?[`Recorded interval: ${String(interval[0])} – ${String(interval[1])}${series.y_unit?` ${series.y_unit}`:''}`]:[]),
         ...(multipleSegments ? [`Segment ${point.sample[2] + 1}`] : [])];
 }
 

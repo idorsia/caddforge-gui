@@ -52,8 +52,12 @@ export type Port = {
     runtime_selector?: string;
 };
 export type ToolDescriptor = ToolCard & {
+    preparations?: PreparationSpec[];
     schema: Schema;
     defaults: ConfigData;
+    input_choices?: Array<{id: string; title: string; alternatives: Array<{title:string; fields:string[]; description:string}>}>;
+    terminal_diagnostics?: boolean;
+    resumable?: boolean;
     groups: Array<{
         title: string;
         fields: string[];
@@ -78,6 +82,8 @@ export type ToolDescriptor = ToolCard & {
         path_key?: string;
     }>;
 };
+export type PreparationSpec = {id:string;title:string;tool_id:string;target_field:string;available:boolean;reason?:string;provider_input_field?:string;provider?:ToolDescriptor};
+export type PreparationState = Record<string,{enabled:boolean;config:ConfigData;compute?:ConfigData|null}>;
 export type Backends = {
     available: string[];
     default: string;
@@ -105,9 +111,14 @@ export type ResultRow = Record<string, unknown> & {
     };
     scene_error?: string;
 };
-export type TimeSeries = {group?: string; label: string; x_label: string; x_unit: string; y_label: string; y_unit: string; points: [number, number, number][]; csv: string};
+export type TimeSeries = {group?: string; label: string; x_label: string; x_unit: string; y_label: string; y_unit: string; points: [number, number, number][]; confidence_interval?: ([number,number] | null)[]; csv: string};
 export type TrajectoryPreview = {label: string; topology: string; coordinates: string; atom_count: number; coordinate_bytes: number; frames: {source_frame: number; time_ns: number; segment: number}[]};
 export type Analysis = {
+    structures?: {url:string;format:string;name:string;label:string}[];
+    primary_job_id?: string;
+    diagnostic_only?: boolean;
+    views?: string[]; view_id?: string;
+    groups?: {id:string;label:string}[]; group_id?: string; groups_total?: number; group_offset?: number;
     series?: TimeSeries[];
     trajectories?: TrajectoryPreview[];
     actions?: {id: string; title: string; target_tool_id: string}[];

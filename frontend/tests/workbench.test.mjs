@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 // Exercise shipped TypeScript and React controls directly, without test-only copies.
-const bundle=await build({stdin:{contents:`export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
+const bundle=await build({stdin:{contents:`export * from './src/components/PreparationSetup';export * from './src/components/StructureResults';export * from './src/components/ResultActions';export * from './src/lib/computeProfiles';export * from './src/components/InputAlternatives';export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
 const entries=new Map();globalThis.window={__BASE_PATH__:'/caddforge'};
 globalThis.sessionStorage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value),removeItem:key=>entries.delete(key)};
 globalThis.localStorage=globalThis.sessionStorage;
@@ -425,4 +425,49 @@ test('shared export panel distinguishes optional publication from scientific exe
  assert.match(html,/disabled/);assert.match(html,/Next automatic retry/);
  const resolved=renderToStaticMarkup(createElement(module.ExportDetails,{report:{...report,state:'needs_attention',next_retry_at:null},working:false,error:null,onRetry(){}}));
  assert.match(resolved,/Retry export/);assert.doesNotMatch(resolved,/disabled/);
+});
+
+
+test('input alternatives preserve inactive draft values without submitting both branches',()=>{
+ const choice={id:'system',title:'System',alternatives:[{title:'Protein',fields:['protein']},{title:'Complex',fields:['complex','ligand']}]};
+ const initial={protein:'protein.pdb',complex:null,ligand:null};
+ assert.equal(module.selectedInputAlternative(choice,initial),0);
+ const switched={...initial,...module.chooseInputAlternative(choice,initial,1)};
+ assert.equal(switched.protein,undefined);
+ switched.complex='complex.pdb';switched.ligand='ligand.sdf';
+ const restored={...switched,...module.chooseInputAlternative(choice,switched,0)};
+ assert.equal(restored.protein,'protein.pdb');assert.equal(restored.complex,undefined);
+ assert.equal(module.selectedInputAlternative(choice,{protein:'a',complex:'b'}),-1);
+});
+
+test('shared confidence bands preserve support gaps and exact recorded bounds',()=>{
+ const series={label:'Free energy',x_label:'CV',x_unit:'nm',y_label:'Free energy',y_unit:'kJ/mol',
+  points:[[0,1,0],[1,2,0],[3,4,1]],confidence_interval:[[0,2],[1,3],[2,6]],csv:'/data'};
+ const geometry=module.seriesGeometry(series.points,series.confidence_interval);
+ assert.equal(geometry.bands.length,2);assert.equal(geometry.minY,0);assert.equal(geometry.maxY,6);
+ assert.match(module.seriesPointDetails(series,geometry.points[0],true).join(' '),/Recorded interval: 0 – 2 kJ\/mol/);
+});
+
+
+test('preparation controls reuse required chemistry fields and show explicit inherited or separate compute',()=>{
+ const provider={title:'Fix Structure',schema:{type:'object',required:['forcefields'],properties:{forcefields:{type:'array',items:{type:'string'}},protonation_policy:{type:'string'},termini_policy:{type:'string'},backend:{type:'string'},slurm_cpus_per_task:{type:'integer'}}},defaults:{protonation_policy:'preserve',termini_policy:'charged'},inputs:[],compute_fields:['backend','slurm_cpus_per_task'],managed_fields:[]};
+ const descriptor={tool_id:'md/plain-md',title:'Plain MD',preparations:[{id:'repair',title:'Prepare structure',available:true,target_field:'system_pdb_path',provider_input_field:'input_pdb',provider}]};
+ const render=(state,extra={})=>renderToStaticMarkup(createElement(module.PreparationSetup,{descriptor,config:{system_pdb_path:'synthetic.pdb',backend:'slurm',slurm_cpus_per_task:8,__gui_preparations:state},onChange(){},onBusy(){},errors:[],...extra}));
+ const disabled=render({});assert.match(disabled,/Prepare with Fix Structure before Plain MD/);assert.doesNotMatch(disabled,/Configure preparation/);
+ const enabled={repair:{enabled:true,config:{forcefields:['amber14-all.xml']},compute:null}};
+ const setup=render(enabled);assert.match(setup,/Configure preparation/);assert.match(setup,/amber14-all.xml/);assert.match(setup,/Ligands and cofactors are left untouched/);assert.doesNotMatch(setup,/Slurm Cpus Per Task/);
+ const inherited=render(enabled,{compute:true});assert.match(inherited,/checked=""/);assert.match(inherited,/including GPU requests/);assert.doesNotMatch(inherited,/Choose a profile/);
+ const separate=render({repair:{...enabled.repair,compute:{backend:'local'}}},{compute:true});assert.match(separate,/Choose a profile/);assert.match(separate,/value="local"/);
+ const review=render(enabled,{review:true});assert.match(review,/calculation starts after successful repair and verified publication/);assert.match(review,/Same compute settings as calculation/);
+});
+
+test('static structures load on demand and large downstream action sets remain compact',()=>{
+ const structures=[{label:'Supplied structure',url:'/input',format:'pdb',name:'input.pdb'},{label:'Prepared structure',url:'/prepared',format:'pdb',name:'prepared.pdb'}];
+ const html=renderToStaticMarkup(createElement(module.StructureResults,{structures}));
+ assert.match(html,/View supplied structure/);assert.match(html,/View prepared structure/);assert.doesNotMatch(html,/Loading|iframe|canvas/);
+ const actions=Array.from({length:6},(_,i)=>({id:String(i),title:'Use in tool '+i}));
+ const markup=renderToStaticMarkup(createElement(module.ResultActions,{actions,busy:false,onAction(){}}));
+ assert.match(markup,/Choose a tool/);assert.equal((markup.match(/<button/g)||[]).length,1);assert.match(markup,/disabled=""/);
+ entries.set('caddforge:compute-profiles',JSON.stringify([{name:'My profile',config:{backend:'local'}}]));
+ assert.equal(module.computeProfiles().at(-1).name,'My profile');entries.delete('caddforge:compute-profiles');
 });

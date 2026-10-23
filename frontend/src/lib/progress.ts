@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { postJson } from './api';
 export type ProgressSnapshot = {
+    simulated_ns?: number; target_ns?: number; ns_per_day?: number;
     stage?: string;
     summary?: string;
     status?: string;

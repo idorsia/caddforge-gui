@@ -48,7 +48,9 @@ class AnalysisStore:
         job = get_job(job_id, registry_path=self.workbench.config.registry_path)
         if job is None or job.run_directory is None:
             raise HTTPException(404, "Job or run directory not found")
-        if job.status != JobStatus.COMPLETED:
+        entry = self.workbench.tools.get(f"{job.metadata.get('section', '')}/{job.tool_name}")
+        diagnostic = entry and entry[0].terminal_diagnostics and job.status in {JobStatus.FAILED, JobStatus.CANCELLED}
+        if job.status != JobStatus.COMPLETED and not diagnostic:
             return (
                 job,
                 None,
@@ -119,6 +121,12 @@ class AnalysisStore:
                 source.update(kind=view.kind, table_path=path, columns=columns)
             elif view.kind == "images":
                 source.setdefault("images", []).append({"path": str(path), "label": view.title})
+            elif view.kind == "structure":
+                format = {".pdb": "pdb", ".cif": "mmcif", ".mmcif": "mmcif", ".sdf": "sdf"}.get(path.suffix.lower())
+                if format:
+                    source.setdefault("structures", []).append({"path": str(path), "label": view.title, "format": format})
+                else:
+                    source.setdefault("warnings", []).append(f"{view.title}: unsupported structure preview format")
         return job, result, source
 
     def page(
@@ -131,16 +139,25 @@ class AnalysisStore:
         sort: str | None = None,
         ascending: bool = True,
         best_per_ligand: bool = False,
+        view_id: str = "", group_id: str = "", group_offset: int = 0,
     ) -> dict[str, Any]:
         job, result, source = self.source(job_id)
+        from .indexed_views import selected_view
+        try:
+            if source.get("view_index"):
+                source = selected_view(source, Path(job.run_directory).resolve(), self.workbench.state_root,
+                                       view_id=view_id, group_id=group_id, group_offset=group_offset)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            raise HTTPException(422, str(error)) from error
         base = {
             "kind": source.get("kind", "metrics"),
-            "metrics": source.get("metrics", result.metrics if result else {}),
+            "metrics": {**(result.metrics if result else {}), **source.get("metrics", {})},
             "warnings": list(source.get("warnings", [])),
             "images": [],
             "network": source.get("network"),
             "series": [],
             "trajectories": [],
+            "structures": [],
             "actions": [],
             "related_analyses": [],
             "source_job_ids": job.metadata.get("source_job_ids", []),
@@ -149,6 +166,8 @@ class AnalysisStore:
             "total": 0,
             "limit": limit,
             "offset": offset,
+            **{k: source[k] for k in ("views", "view_id", "groups", "group_id", "groups_total", "group_offset") if k in source},
+            "diagnostic_only": job.status != JobStatus.COMPLETED,
         }
         root = Path(job.run_directory).resolve()
 
@@ -163,11 +182,19 @@ class AnalysisStore:
             return f"/api/v1/jobs/{job_id}/artifacts/{artifact}"
 
         entry = self.workbench.tools.get(f"{job.metadata.get('section', '')}/{job.tool_name}")
-        if result is not None and job.status == JobStatus.COMPLETED and entry:
+        if result is not None and entry:
             base["actions"] = [
                 {"id": action.id, "title": action.title, "target_tool_id": action.target_tool_id}
-                for action in entry[0].result_actions
+                for action in entry[0].result_actions if job.status.value in action.source_statuses
             ]
+        if result is not None and job.status == JobStatus.COMPLETED:
+            from .preparations import result_actions
+            base["actions"].extend({"id": identity, "title": f"Use in {descriptor.title} ({spec.target_input})", "target_tool_id": identifier}
+                for identity, (identifier, descriptor, spec) in result_actions(self.workbench, f"{job.metadata.get('section', '')}/{job.tool_name}").items())
+        if job.metadata.get("primary_job_id"):
+            primary = get_job(job.metadata["primary_job_id"], registry_path=self.workbench.config.registry_path)
+            if primary is not None and primary.metadata.get("parent_job_id") == job.id:
+                base["primary_job_id"] = primary.id
         related, count = query_jobs(
             registry_path=self.workbench.config.registry_path, source_job_id=job.id, limit=50
         )
@@ -183,8 +210,16 @@ class AnalysisStore:
         series = source.get("series", [])
         if len(series) > 4000:
             raise HTTPException(422, "Too many declared time series")
+        if sum(len(item.get("points", [])) for item in series) > 20000:
+            raise HTTPException(422, "Selected result view exceeds 20000 plotted points")
         for item in series:
             points = item.get("points", [])
+            intervals = item.get("confidence_interval")
+            if intervals is not None and (len(intervals) != len(points) or any(
+                    pair is not None and (not isinstance(pair, list) or len(pair) != 2
+                    or any(not isinstance(v, (int,float)) or not math.isfinite(v) for v in pair)
+                    or pair[0] > pair[1]) for pair in intervals)):
+                raise HTTPException(422, "Invalid confidence interval preview")
             if (
                 not isinstance(points, list)
                 or len(points) > 4000
@@ -242,6 +277,19 @@ class AnalysisStore:
                 base["images"].append(
                     {"url": f"/api/v1/jobs/{job_id}/artifacts/{artifact}", "label": image["label"]}
                 )
+        for structure in source.get("structures", []):
+            if len(base["structures"]) >= 10:
+                raise HTTPException(422, "Too many structure previews")
+            if structure.get("format") not in {"pdb", "mmcif", "sdf"}:
+                raise HTTPException(422, "Unsupported structure format")
+            path = Path(structure["path"])
+            path = (path if path.is_absolute() else root / path).resolve()
+            if not path.is_relative_to(root) or not path.is_file():
+                raise HTTPException(422, "Structure preview must be a recorded job artifact")
+            if path.stat().st_size > 32 * 1024 * 1024:
+                base["warnings"].append(f"{structure['label']}: exceeds the 32 MiB preview budget; download it from Files")
+                continue
+            base["structures"].append({"label": structure["label"], "format": structure["format"], "url": resource(str(path), max_bytes=32 * 1024 * 1024), "name": path.name})
         table = source.get("table_path")
         if not table:
             return finite_json(base)
@@ -428,14 +476,22 @@ def create_analysis_router(store: AnalysisStore, auth: Any) -> APIRouter:
     @router.post("/{job_id}/result-actions/{action_id}")
     def result_action(job_id: str, action_id: str):
         job, result, _ = store.source(job_id)
-        if result is None or job.status != JobStatus.COMPLETED:
-            raise HTTPException(409, "A committed successful result is required")
+        if result is None:
+            raise HTTPException(409, "A committed result is required")
+        if action_id.startswith("prepared-"):
+            from .preparations import result_draft
+            try:
+                return result_draft(store.workbench, job, result, action_id)
+            except (OSError, KeyError, ValueError) as error:
+                raise HTTPException(422, str(error)) from error
         entry = store.workbench.tools.get(f"{job.metadata.get('section', '')}/{job.tool_name}")
         action = (
             next((a for a in entry[0].result_actions if a.id == action_id), None) if entry else None
         )
         if action is None:
             raise HTTPException(404, "Unknown result action")
+        if job.status.value not in action.source_statuses:
+            raise HTTPException(409, "This action requires a committed successful source")
         section, name = action.target_tool_id.split("/")
         store.workbench.resolve(section, name)
         try:
@@ -460,6 +516,7 @@ def create_analysis_router(store: AnalysisStore, auth: Any) -> APIRouter:
         sort: str | None = None,
         ascending: bool = True,
         best_per_ligand: bool = False,
+        view_id: str = "", group_id: str = "", group_offset: int = Query(0, ge=0),
     ) -> dict[str, Any]:
         return store.page(
             job_id,
@@ -469,6 +526,7 @@ def create_analysis_router(store: AnalysisStore, auth: Any) -> APIRouter:
             sort=sort,
             ascending=ascending,
             best_per_ligand=best_per_ligand,
+            view_id=view_id, group_id=group_id, group_offset=group_offset,
         )
 
     @router.get("/{job_id}/structures/{artifact_id}")
