@@ -286,6 +286,28 @@ metadata `results_export_include_children: true`, suppressing automatic child ex
 and exporting declared child results/logs beneath one parent destination at completion.
 Reuse core export locks, destination reservations, inventories and verified copies.
 
+Optional exports are a separate publication state, never a scientific execution stage
+that can invalidate or rerun completed science. Commit the execution attempt before
+exporting. Use core `ExportReport`, `export_status`, `request_export`, `export_results`
+and `MaintenanceController`. Durable job-side intents reserve one destination and
+retain verified per-file progress. The shared controller adopts old partial exports,
+indexes pending work, retries transient storage failures and continues other files
+when one component fails. Slurm workers must not access SQLite. Unknown child state
+keeps a family export incomplete; committed results and execution attempts take
+precedence over stale metadata. Preserve foreign or modified destination files.
+The common job export API/panel and `caddforge export ID --status` expose publication
+state independently of calculation status; retrying export never restarts science.
+
+Plugins replacing large artifacts must declare versioned coordinate/artifact sources,
+precision and exact sample mappings. Verify replacements against original scientific
+data, then use core `plan_retirement`/`retire_artifacts`: replacement files and manifests
+must be durably verified before original files become eligible for deletion. Finish
+producer scans first. Hash-guarded cleanup is optional, retryable maintenance; exports
+omit authorized superseded files even while deletion is pending. Preserve incomplete
+run recovery inputs and the storage policy of legacy/resumed jobs. Maintenance shares
+resume/deletion locks and must stop when an execution becomes live or is deleted.
+
+
 Every tool must report preparation, execution, analysis/postprocessing and publication
 as applicable. Count failed attempts separately from successful calculations and avoid
 double-counting retries. External engines without validated live counters still need

@@ -352,13 +352,30 @@ async def _application_lifespan(app: FastAPI):
                 logging.getLogger(__name__).exception("Job monitoring refresh failed")
             await asyncio.sleep(10)
 
+    from caddforge.core.maintenance import MaintenanceController
+
+    controller = MaintenanceController(app.state.workbench.config.registry_path)
+    app.state.maintenance = controller
+
+    async def maintain():
+        while True:
+            try:
+                await asyncio.to_thread(controller.tick)
+            except Exception:
+                logging.getLogger(__name__).debug("Workspace maintenance deferred", exc_info=True)
+            await asyncio.sleep(5)
+
+    maintenance_task = asyncio.create_task(maintain())
     task = asyncio.create_task(monitor())
     try:
         yield
     finally:
         task.cancel()
+        maintenance_task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        with suppress(asyncio.CancelledError):
+            await maintenance_task
 
 
 def create_app(config: GuiConfig) -> FastAPI:
@@ -463,7 +480,37 @@ def create_app(config: GuiConfig) -> FastAPI:
         payload["metadata"]["execution"] = read_state(job)
         from caddforge.core.reporting import read_progress
         payload["progress"] = finite_json(read_progress(job))
+        from caddforge.core.results_export import export_status
+        payload["export"] = export_status(job).to_dict()
         return payload
+
+    def export_job(job_id: str) -> Job:
+        job = get_job(job_id, registry_path=config.registry_path)
+        if job is None:
+            raise HTTPException(404, "Job not found")
+        if (not job.run_directory or
+                not Path(job.run_directory).resolve().is_relative_to(config.runs_root.resolve())):
+            raise HTTPException(409, "Export source is outside this workspace")
+        return job
+
+    @app.get("/api/v1/jobs/{job_id}/export", dependencies=[auth_dependency])
+    def job_export_status(job_id: str) -> dict[str, Any]:
+        from caddforge.core.results_export import export_status
+
+        return export_status(export_job(job_id)).to_dict()
+
+    @app.post("/api/v1/jobs/{job_id}/export", dependencies=[auth_dependency], status_code=202)
+    def job_export_retry(job_id: str) -> dict[str, Any]:
+        from caddforge.core.maintenance import MaintenanceController
+        from caddforge.core.results_export import export_status
+
+        job = export_job(job_id)
+        try:
+            # This only writes an intent/index. The application worker copies.
+            MaintenanceController(config.registry_path).enqueue(job, fallback=config.runs_root.parent)
+        except (ValueError, RuntimeError, OSError) as error:
+            raise HTTPException(409, str(error)) from error
+        return export_status(job).to_dict()
 
     @app.post("/api/v1/jobs/{job_id}/refresh-status", dependencies=[auth_dependency])
     def job_refresh_status(job_id: str) -> dict[str, Any]:

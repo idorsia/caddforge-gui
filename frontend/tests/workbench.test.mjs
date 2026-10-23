@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 // Exercise shipped TypeScript and React controls directly, without test-only copies.
-const bundle=await build({stdin:{contents:`export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
+const bundle=await build({stdin:{contents:`export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
 const entries=new Map();globalThis.window={__BASE_PATH__:'/caddforge'};
 globalThis.sessionStorage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value),removeItem:key=>entries.delete(key)};
 globalThis.localStorage=globalThis.sessionStorage;
@@ -392,4 +392,16 @@ test('shared chart inspection is focusable and does not nest interactive element
  assert.ok(expanded.includes('Tap the plot to inspect a sample'));
  assert.ok(expanded.includes('Sampled display'));
  assert.ok(expanded.includes('Download full CSV'));
+});
+
+
+test('shared export panel distinguishes optional publication from scientific execution', () => {
+ const report={state:'retrying',destination:'/synthetic/export',verified_files:3,total_files:7,
+  pending_components:['replica_2'],error:'Input/output error',next_retry_at:12345,attempts:2};
+ const html=renderToStaticMarkup(createElement(module.ExportDetails,{report,working:false,error:null,onRetry(){}}));
+ assert.match(html,/3 \/ 7 files verified/);assert.match(html,/Input\/output error/);
+ assert.match(html,/replica_2/);assert.match(html,/does not rerun the calculation/);
+ assert.match(html,/disabled/);assert.match(html,/Next automatic retry/);
+ const resolved=renderToStaticMarkup(createElement(module.ExportDetails,{report:{...report,state:'needs_attention',next_retry_at:null},working:false,error:null,onRetry(){}}));
+ assert.match(resolved,/Retry export/);assert.doesNotMatch(resolved,/disabled/);
 });

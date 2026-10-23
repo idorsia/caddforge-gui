@@ -26,7 +26,18 @@ export type Artifact = {
     modified_at?: string | null;
     download_url: string;
 };
+export type ExportReport = {
+    state: 'not_requested' | 'pending' | 'running' | 'retrying' | 'needs_attention' | 'complete';
+    destination: string | null;
+    verified_files: number;
+    total_files: number;
+    pending_components: string[];
+    error: string | null;
+    next_retry_at: number | null;
+    attempts: number;
+};
 export type JobDetail = JobSummary & {
+    export?: ExportReport;
     progress?: Record<string, unknown> | null;
     artifacts: Artifact[];
     results?: Record<string, unknown> | null;
