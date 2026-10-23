@@ -38,7 +38,25 @@ export function schemaDefault(schema: Schema, root: Schema): unknown {
         return s.minimum ?? 0;
     return '';
 }
-export const humanize = (name: string) => name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+const titleCase = (name: string) => name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+const generatedTitle = (name: string) => name.replace(/_/g, ' ').toLowerCase()
+    .replace(/(^|[^\p{L}])(\p{L})/gu, (_, prefix, letter) => prefix + letter.toUpperCase());
+// Match original field-name tokens, never case-fold unit symbols: mM and mm differ.
+const UNIT_SYMBOLS: ReadonlyMap<string, string> = new Map(Object.entries({
+    fs: 'fs', ps: 'ps', ns: 'ns', us: 'us', 'µs': 'µs', 'μs': 'μs', ms: 'ms', s: 's',
+    pm: 'pm', nm: 'nm', um: 'um', 'µm': 'µm', 'μm': 'μm', mm: 'mm', cm: 'cm', m: 'm',
+    kj: 'kJ', kJ: 'kJ', kcal: 'kcal', mol: 'mol',
+    K: 'K', M: 'M', mM: 'mM', uM: 'uM', 'µM': 'µM', 'μM': 'μM', nM: 'nM', pM: 'pM',
+    Pa: 'Pa', kPa: 'kPa', MPa: 'MPa', Da: 'Da', kDa: 'kDa',
+    bar: 'bar', rad: 'rad', deg: 'deg', Å: 'Å', eV: 'eV',
+    Hz: 'Hz', kHz: 'kHz', MHz: 'MHz', GHz: 'GHz',
+}));
+export const humanize = (name: string) => name.replace(/_/g, ' ').split(/(\s+)/)
+    .map(token => UNIT_SYMBOLS.get(token) ?? titleCase(token)).join('');
+/** Repair generated schema titles using the original tokens; retain authored labels. */
+export function fieldLabel(name: string, title?: string): string {
+    return !title || title === titleCase(name) || title === generatedTitle(name) ? humanize(name) : title;
+}
 /** One-based source SDF indices are identities, never array offsets in UI state. */
 export function configYaml(value: unknown, indent = 0): string {
     const prefix = ' '.repeat(indent);

@@ -114,6 +114,27 @@ test('schema controls render required enums, booleans and nested input selectors
  assert.match(html,/Server path/);assert.match(html,/Previous job/);assert.match(html,/protein.pdb/);
 });
 
+test('setup labels preserve unit case in generated titles, nested fields and review labels',()=>{
+ for(const [name,title,expected] of [
+  ['production_ns','Production Ns','Production ns'],
+  ['report_interval_ps','Report Interval Ps','Report Interval ps'],
+  ['timestep_fs','Timestep Fs','Timestep fs'],
+  ['cutoff_nm','Cutoff Nm','Cutoff nm'],
+  ['energy_kj_mol','Energy Kj Mol','Energy kJ mol'],
+  ['concentration_mM','Concentration Mm','Concentration mM'],
+  ['distance_mm','Distance Mm','Distance mm'],
+ ]){
+  assert.equal(module.fieldLabel(name,title),expected);
+  assert.equal(module.fieldLabel(name),expected);
+  const html=renderToStaticMarkup(createElement(SchemaField,{name,schema:{type:'number',title},root:{},onChange:()=>{}}));
+  assert.ok(html.includes(`>${expected}</label>`),html);
+ }
+ assert.equal(module.fieldLabel('energy_kj_mol','Energy (kJ/mol)'),'Energy (kJ/mol)');
+ const html=renderToStaticMarkup(createElement(SchemaField,{name:'phases',schema:{type:'object',properties:{heating_ns:{type:'number',title:'Heating Ns'}}},root:{},value:{heating_ns:1},onChange:()=>{}}));
+ assert.match(html,/>Heating ns<\/label>/);
+ assert.doesNotMatch(html,/>Heating Ns<\/label>/);
+});
+
 test('base-path and token are applied exactly once',async()=>{
  assert.equal(withBase('/api/v1/jobs'),'/caddforge/api/v1/jobs');
  assert.equal(withBase('/caddforge/api/v1/jobs'),'/caddforge/api/v1/jobs');

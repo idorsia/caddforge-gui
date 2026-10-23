@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useState } from 'react';
 import { apiGet, apiPost } from '../lib/api';
 import { useResource } from '../lib/hooks';
-import { concrete, humanize, resolveSchema, schemaDefault, variants } from '../lib/schema';
+import { concrete, fieldLabel, resolveSchema, schemaDefault, variants } from '../lib/schema';
 import type { FieldError, Port, Schema } from '../lib/types';
 import { Icon } from './Icon';
 import { Button, Notice } from './WorkbenchUI';
@@ -95,7 +95,7 @@ export function SchemaField({ name, schema, root, value, onChange, required = fa
     const port = declaredPort || ports.find(p => (p.runtime_selector || p.config_field).replace(/\[\]/g, '') === selector);
     const generated = useId(), id = `config-${generated.replace(/:/g, '')}`;
     const resolved = resolveSchema(schema, root), s = concrete(schema, root, value);
-    const label = s.title || humanize(name);
+    const label = fieldLabel(name, s.title);
     const choices = variants(resolved, root);
     const fieldErrors = errors.filter(e => e.loc.map(String).join('.') === path.map(String).join('.'));
     const nullable = (resolved.anyOf || resolved.oneOf || []).some(v => resolveSchema(v, root).type === 'null');
