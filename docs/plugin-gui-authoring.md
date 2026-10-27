@@ -385,8 +385,10 @@ indexes pending work, retries transient storage failures and continues other fil
 when one component fails. Slurm workers must not access SQLite. Unknown child state
 keeps a family export incomplete; committed results and execution attempts take
 precedence over stale metadata. Preserve foreign or modified destination files.
-The common job export API/panel and `caddforge export ID --status` expose publication
+The common job export API and `caddforge export ID --status` expose publication
 state independently of calculation status; retrying export never restarts science.
+The manual export card is currently hidden in the workbench. Keep shared export
+services and automatic/background recovery available; do not add per-tool export buttons.
 
 Plugins replacing large artifacts must declare versioned coordinate/artifact sources,
 precision and exact sample mappings. Verify replacements against original scientific
