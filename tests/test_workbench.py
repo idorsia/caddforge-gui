@@ -849,3 +849,40 @@ def test_trajectory_and_series_resources_are_scoped_and_bounded(host):
     with pytest.raises(HTTPException) as error:
         store.page(job.id)
     assert error.value.status_code == 422
+
+
+def test_submission_merges_native_sources_but_only_retains_explicit_draft_inputs(host, monkeypatch):
+    workbench, _ = host
+    source_root = workbench.config.runs_root / "draft-source"
+    source_root.mkdir(parents=True)
+    source_path = source_root / "input.pdb"
+    source_path.write_text("synthetic input")
+    source = Job("draft-source", "example", run_directory=source_root, status=JobStatus.COMPLETED)
+    record_job(source, workbench.config.registry_path)
+
+    def submit(workflow, cfg, **kwargs):
+        job = Job(
+            "target",
+            "example",
+            backend="local",
+            run_directory=workbench.config.runs_root / "target",
+            metadata={"source_job_ids": ["native-historical-source"]},
+        )
+        job.run_directory.mkdir()
+        kwargs["prepared_job_callback"](job)
+        assert job.metadata["source_job_ids"] == ["native-historical-source", source.id]
+        assert cfg.source.is_relative_to(job.run_directory / "retained-sources" / source.id)
+        assert cfg.source.read_text() == "synthetic input"
+        record_job(job, cfg.registry_path)
+        return job
+
+    monkeypatch.setattr("caddforge_gui.workbench.submit_workflow", submit)
+    job = workbench.submit(
+        "demo",
+        "example",
+        SubmissionRequest(
+            idempotency_key="provenance-merge-regression-123",
+            config={"source": str(source_path), "__gui_source_job_ids": [source.id]},
+        ),
+    )
+    assert job.metadata['source_job_ids']==['native-historical-source',source.id]

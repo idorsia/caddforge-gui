@@ -386,12 +386,16 @@ class Workbench:
                     source_ids = payload.config.get("__gui_source_job_ids", [])
                     if not isinstance(source_ids, list) or len(source_ids) > 50:
                         raise ValueError("Invalid source provenance")
-                    job.metadata["source_job_ids"] = source_ids
+                    from caddforge.core.job_provenance import merge_source_job_ids
+
+                    job.metadata["source_job_ids"] = merge_source_job_ids(
+                        job.metadata.get("source_job_ids"), source_ids
+                    )
                     if combined:
                         preparations.retain_inputs(self, cfg, job)
                     else:
                         self._retain_uploads(cfg, job)
-                        self._retain_sources(cfg, job)
+                        self._retain_sources(cfg, job, source_ids=source_ids)
                     if not combined and descriptor.job_preparer is not None:
                         descriptor.job_preparer(cfg, job)
                     workflow.config = cfg
@@ -418,13 +422,27 @@ class Workbench:
         except ExecutionUncertainError as error:
             raise HTTPException(409, str(error)) from error
 
-    def _retain_sources(self, cfg: BaseModel, job: Job) -> None:
+    def _retain_sources(self, cfg: BaseModel, job: Job, *, source_ids: list[str] | None = None) -> None:
+        """Retain explicit draft inputs; provenance alone never requests a file copy."""
         from caddforge.core.job_restart import rebase_restart_bound_paths
-        for identifier in job.metadata.get("source_job_ids", []):
+
+        for identifier in (
+            source_ids if source_ids is not None else job.metadata.get("source_job_ids", [])
+        ):
             source = get_job(identifier, registry_path=self.config.registry_path)
-            if source is None or not source.run_directory or not Path(source.run_directory).resolve().is_relative_to(self.config.runs_root.resolve()):
+            if (
+                source is None
+                or not source.run_directory
+                or not Path(source.run_directory)
+                .resolve()
+                .is_relative_to(self.config.runs_root.resolve())
+            ):
                 raise ValueError("Source job is outside the workspace or unavailable")
-            rebase_restart_bound_paths(cfg, old_run_dir=Path(source.run_directory), new_run_dir=Path(job.run_directory) / "retained-sources" / identifier)
+            rebase_restart_bound_paths(
+                cfg,
+                old_run_dir=Path(source.run_directory),
+                new_run_dir=Path(job.run_directory) / "retained-sources" / identifier,
+            )
 
     def _retain_uploads(self, cfg: BaseModel, job: Job) -> None:
         """Copy staged uploads into the job using verified shared copy helpers."""

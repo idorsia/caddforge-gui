@@ -191,12 +191,23 @@ class AnalysisStore:
             from .preparations import result_actions
             base["actions"].extend({"id": identity, "title": f"Use in {descriptor.title} ({spec.target_input})", "target_tool_id": identifier}
                 for identity, (identifier, descriptor, spec) in result_actions(self.workbench, f"{job.metadata.get('section', '')}/{job.tool_name}").items())
+        related_sources = [job.id]
         if job.metadata.get("primary_job_id"):
-            primary = get_job(job.metadata["primary_job_id"], registry_path=self.workbench.config.registry_path)
-            if primary is not None and primary.metadata.get("parent_job_id") == job.id:
+            primary = get_job(
+                job.metadata["primary_job_id"], registry_path=self.workbench.config.registry_path
+            )
+            if (
+                primary is not None
+                and primary.metadata.get("parent_job_id") == job.id
+                and primary.run_directory
+                and root in Path(primary.run_directory).resolve().parents
+            ):
                 base["primary_job_id"] = primary.id
+                related_sources.append(primary.id)
         related, count = query_jobs(
-            registry_path=self.workbench.config.registry_path, source_job_id=job.id, limit=50
+            registry_path=self.workbench.config.registry_path,
+            source_job_ids=related_sources,
+            limit=50,
         )
         base["related_analyses"] = [
             {

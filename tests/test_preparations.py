@@ -262,3 +262,155 @@ def test_static_structure_capability_is_authenticated_bounded_and_job_owned(tmp_
             ).status_code == 401
 
     asyncio.run(unauthorized())
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_analysis_links_survive_submission_and_cover_prepared_workflow(
+    tmp_path, monkeypatch, legacy
+):
+    import json
+
+    from caddforge.core import Job, JobStatus, Result
+    from caddforge.core.execution import persist_config
+    from caddforge.core.filesystem import file_sha256
+    from caddforge.core.job_registry import get_job, record_job
+    from caddforge.core.lifecycle import persist_result
+    from caddforge.core.maintenance import MaintenanceController
+
+    cfg, _, app = fixture(tmp_path, monkeypatch)
+    root = cfg.runs_root / "prepared-md"
+    calculation = root / "stages/calculate/native-md"
+    calculation.mkdir(parents=True)
+    topology = calculation / "system.pdb"
+    topology.write_text("synthetic topology")
+    trajectory = calculation / "trajectory.xtc"
+    trajectory.write_text("synthetic trajectory")
+    manifest = calculation / "simulation.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "sources": [
+                    {
+                        "id": "replica",
+                        "topology_path": str(topology),
+                        "trajectory_path": str(trajectory),
+                        "source_job_id": "md-calculation",
+                    }
+                ],
+            }
+        )
+    )
+    parent = Job(
+        "prepared-md",
+        "run",
+        backend="local",
+        status=JobStatus.COMPLETED,
+        run_directory=root,
+        metadata={
+            "section": "pipeline",
+            "job_kind": "pipeline",
+            "primary_job_id": "md-calculation",
+        },
+    )
+    source = Job(
+        "md-calculation",
+        "plain-md",
+        backend="local",
+        status=JobStatus.COMPLETED,
+        run_directory=calculation,
+        metadata={"section": "md", "parent_job_id": parent.id},
+    )
+    parent.metadata.update(
+        child_job_ids=[source.id], child_run_directories={source.id: str(calculation)}
+    )
+    for job in (parent, source):
+        job.save_metadata(job.run_directory / "metadata.json")
+        record_job(job, cfg.registry_path)
+        Result(
+            job.id,
+            job.tool_name,
+            job.status,
+            paths={"simulation_manifest": manifest} if job is source else {},
+        ).save(job.run_directory / "results/result_record.json")
+    submitted = []
+
+    def submit(workflow, typed, **kwargs):
+        typed.run_directory = cfg.runs_root / "independent-analysis"
+        job = workflow.prepare_job()
+        assert job.metadata["source_job_ids"] == [source.id]
+        kwargs["prepared_job_callback"](job)
+        assert job.metadata["source_job_ids"] == [source.id]
+        assert typed.sources[0].trajectory_path == trajectory
+        assert not (job.run_directory / "retained-sources").exists()
+        persist_config(typed, job.run_directory)
+        analysis_manifest = job.run_directory / "results/analysis.json"
+        analysis_manifest.parent.mkdir(parents=True, exist_ok=True)
+        analysis_manifest.write_text(json.dumps({"version": 1, "series": [], "trajectories": []}))
+        persist_result(
+            job,
+            Result(
+                job.id,
+                job.tool_name,
+                JobStatus.COMPLETED,
+                paths={"analysis_manifest": analysis_manifest},
+            ),
+            registry_path=cfg.registry_path,
+        )
+        submitted.append(job)
+        return job
+
+    monkeypatch.setattr("caddforge_gui.workbench.submit_workflow", submit)
+
+    async def exercise():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": "Bearer synthetic-token"},
+        ) as client:
+            response = await client.post(
+                "/api/v1/jobs/md-calculation/result-actions/analyze-trajectory"
+            )
+            assert response.status_code == 200, response.text
+            draft = response.json()
+            assert draft["config"]["source_job_ids"] == [source.id]
+            validation = await client.post(
+                "/api/v1/gui/tools/md/trajectory-analysis/validate",
+                json={"config": draft["config"]},
+            )
+            assert validation.status_code == 200 and validation.json()["valid"], validation.text
+            response = await client.post(
+                "/api/v1/gui/tools/md/trajectory-analysis/submit",
+                json={
+                    "config": validation.json()["config"],
+                    "idempotency_key": "analysis-provenance-regression-123",
+                },
+            )
+            assert response.status_code == 200, response.text
+            analysis = submitted[0]
+            if legacy:
+                # Reproduce the old host's empty metadata while retaining its exact config.
+                analysis.metadata["source_job_ids"] = []
+                analysis.save_metadata(analysis.run_directory / "metadata.json")
+                record_job(analysis, cfg.registry_path)
+                immutable = {
+                    path: file_sha256(path)
+                    for path in [
+                        analysis.run_directory / "config.json",
+                        analysis.run_directory / "results/results.json",
+                    ]
+                    if path.exists()
+                }
+                MaintenanceController(cfg.registry_path).tick(work_limit=0)
+                assert immutable == {path: file_sha256(path) for path in immutable}
+            page = (await client.get(f"/api/v1/jobs/{analysis.id}/analysis")).json()
+            assert page["source_job_ids"] == [source.id], page
+            assert not get_job(analysis.id, registry_path=cfg.registry_path).metadata.get(
+                "parent_job_id"
+            )
+            for identifier in (source.id, parent.id):
+                page = (await client.get(f"/api/v1/jobs/{identifier}/analysis")).json()
+                assert [item["job_id"] for item in page["related_analyses"]] == [analysis.id], page
+                assert page["related_analyses_total"] == 1
+
+    asyncio.run(exercise())
