@@ -95,6 +95,9 @@ def selected_view(
         image["path"] = resource(image["path"])
     for structure in payload.get("structures", []):
         structure["path"] = resource(structure["path"])
+    for matrix in payload.get("matrices", []):
+        matrix["path"] = resource(matrix["path"])
+        matrix["csv"] = resource(matrix["csv"])
     return {
         **source,
         **payload,

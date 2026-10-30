@@ -140,6 +140,7 @@ class AnalysisStore:
         ascending: bool = True,
         best_per_ligand: bool = False,
         view_id: str = "", group_id: str = "", group_offset: int = 0,
+        matrix_row_offset: int = 0, matrix_column_offset: int = 0,
     ) -> dict[str, Any]:
         job, result, source = self.source(job_id)
         from .indexed_views import selected_view
@@ -156,6 +157,7 @@ class AnalysisStore:
             "images": [],
             "network": source.get("network"),
             "series": [],
+            "matrices": [],
             "trajectories": [],
             "structures": [],
             "actions": [],
@@ -219,6 +221,17 @@ class AnalysisStore:
         ]
         base["related_analyses_total"] = count
         series = source.get("series", [])
+        from .matrices import matrix_tile
+        matrices = source.get("matrices", [])
+        if len(matrices) > 4:
+            raise HTTPException(422, "Too many matrices in one result view")
+        for item in matrices:
+            try:
+                tile = matrix_tile(item, root, matrix_row_offset, matrix_column_offset)
+                tile["csv"] = resource(item["csv"])
+                base["matrices"].append(tile)
+            except (ValueError, OSError, KeyError, TypeError) as error:
+                raise HTTPException(422, str(error)) from error
         if len(series) > 4000:
             raise HTTPException(422, "Too many declared time series")
         if sum(len(item.get("points", [])) for item in series) > 20000:
@@ -528,6 +541,7 @@ def create_analysis_router(store: AnalysisStore, auth: Any) -> APIRouter:
         ascending: bool = True,
         best_per_ligand: bool = False,
         view_id: str = "", group_id: str = "", group_offset: int = Query(0, ge=0),
+        matrix_row_offset: int = Query(0, ge=0), matrix_column_offset: int = Query(0, ge=0),
     ) -> dict[str, Any]:
         return store.page(
             job_id,
@@ -538,6 +552,7 @@ def create_analysis_router(store: AnalysisStore, auth: Any) -> APIRouter:
             ascending=ascending,
             best_per_ligand=best_per_ligand,
             view_id=view_id, group_id=group_id, group_offset=group_offset,
+            matrix_row_offset=matrix_row_offset, matrix_column_offset=matrix_column_offset,
         )
 
     @router.get("/{job_id}/structures/{artifact_id}")

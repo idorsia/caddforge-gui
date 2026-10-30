@@ -128,3 +128,42 @@ def test_indexed_paths_and_confidence_values_fail_closed(tmp_path):
     path.write_text(json.dumps(payload))
     with pytest.raises(HTTPException, match="confidence"):
         analysis.page("job")
+
+
+def test_matrix_tiles_are_exact_bounded_scoped_and_paginated(tmp_path):
+    import struct
+
+    analysis, root = store(tmp_path)
+    directory = root / "results/views"
+    with (directory / "matrix.f64").open("wb") as handle:
+        for row in range(130):
+            handle.write(
+                struct.pack("<130d", *(row * 1000 + column + 0.125 for column in range(130)))
+            )
+    (directory / "matrix.csv").write_text("row,column,value\n")
+    manifest = directory / "0.json"
+    payload = json.loads(manifest.read_text())
+    payload["matrices"] = [
+        {
+            "label": "Recorded matrix",
+            "path": "matrix.f64",
+            "csv": "matrix.csv",
+            "rows": 130,
+            "columns": 130,
+        }
+    ]
+    manifest.write_text(json.dumps(payload))
+    tile = analysis.page("job", matrix_row_offset=64, matrix_column_offset=128)["matrices"][0]
+    assert len(tile["values"]) == 64 and len(tile["values"][0]) == 2
+    assert tile["values"][0] == [64128.125, 64129.125]
+    assert tile["row_offset"] == 64 and tile["total_rows"] == 130
+    assert tile["rows"][0] == "64" and tile["columns"][0] == "128"
+    assert tile["csv"].startswith("/api/v1/jobs/job/artifacts/")
+    payload["matrices"][0]["rows"] = 131
+    manifest.write_text(json.dumps(payload))
+    with pytest.raises(HTTPException, match="byte count"):
+        analysis.page("job")
+    payload["matrices"][0]["path"] = "../../../../unowned.f64"
+    manifest.write_text(json.dumps(payload))
+    with pytest.raises(HTTPException, match="outside|missing"):
+        analysis.page("job")

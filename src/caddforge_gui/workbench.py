@@ -13,11 +13,11 @@ from caddforge.config import BaseConfig
 from caddforge.core.execution import submit_workflow
 from caddforge.core.execution_state import ExecutionUncertainError, submission_lock
 from caddforge.core.filesystem import atomic_write_json, copy_verified
-from caddforge.core.reporting import read_progress
 from caddforge.core.job import Job
 from caddforge.core.job_registry import child_job_counts, get_job, query_jobs
 from caddforge.core.job_restart import restart_recorded_job
 from caddforge.core.lifecycle import JobPreparationError
+from caddforge.core.reporting import read_progress
 from caddforge.core.runtime_helpers import detect_available_backends
 from caddforge.gui import GuiExtensionSpec, GuiToolSpec
 from caddforge.plugins import ToolSpec, get_tool
@@ -170,6 +170,11 @@ class Workbench:
             for alternative in choice["alternatives"]:
                 if any(key not in properties for key in alternative["fields"]):
                     raise ValueError("Unknown input alternative field")
+        for spec in descriptor.settings:
+            if spec.config_field not in properties or set(spec.managed_fields) - properties.keys():
+                raise ValueError("Unknown structured settings field")
+            if {spec.config_field, *spec.managed_fields} & BaseConfig.model_fields.keys():
+                raise ValueError("Structured settings cannot own shared compute or job fields")
         defaults = {}
         for field_name, model_field in tool.config_cls.model_fields.items():
             value = model_field.get_default(call_default_factory=True)
@@ -197,6 +202,7 @@ class Workbench:
             "schema": schema,
             "defaults": defaults,
             "groups": groups,
+            "settings": [{"config_field": spec.config_field, "title": spec.title, "managed_fields": list(spec.managed_fields)} for spec in descriptor.settings],
             "input_choices": input_choices,
             "terminal_diagnostics": descriptor.terminal_diagnostics,
             "resumable": getattr(tool.plugin, "resume_spec", None) is not None,
@@ -228,6 +234,7 @@ class Workbench:
         data.pop("__gui_input_choices", None)
         data.pop("__gui_preparations", None)
         data.pop("__gui_source_job_ids", None)
+        data.pop("__gui_settings_versions", None)
         for editor in descriptor.editors:
             if (
                 isinstance(editor_state, dict)
@@ -391,6 +398,19 @@ class Workbench:
                     job.metadata["source_job_ids"] = merge_source_job_ids(
                         job.metadata.get("source_job_ids"), source_ids
                     )
+                    versions = {}
+                    reviewed_versions = payload.config.get("__gui_settings_versions", {})
+                    if not isinstance(reviewed_versions, dict) or len(reviewed_versions) > 50:
+                        raise ValueError("Invalid reviewed settings versions")
+                    for spec in descriptor.settings:
+                        described = spec.describe(payload.config)
+                        actual = described["engine_version"]
+                        reviewed = reviewed_versions.get(spec.config_field)
+                        if reviewed is not None and reviewed != actual:
+                            raise ValueError("Settings version changed; review the configuration again")
+                        versions[spec.config_field] = actual
+                    if versions:
+                        job.metadata["settings_versions"] = versions
                     if combined:
                         preparations.retain_inputs(self, cfg, job)
                     else:
@@ -539,6 +559,7 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
                     if key
                     not in {
                         "result_actions",
+                        "settings",
                         "preparations",
                         "analysis_adapter",
                         "config_preparer",
@@ -660,6 +681,17 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
     def preparation_options(section: str, name: str, payload: ConfigRequest):
         from .preparations import options
         return {"items": options(workbench, section, name, payload.config)}
+
+    @router.post("/gui/tools/{section}/{name}/settings/{field}")
+    def structured_settings(section: str, name: str, field: str, payload: ConfigRequest):
+        descriptor, _, _ = workbench.resolve(section, name)
+        spec = next((spec for spec in descriptor.settings if spec.config_field == field), None)
+        if spec is None:
+            raise HTTPException(404, "Unknown structured settings field")
+        try:
+            return jsonable_encoder(spec.describe(payload.config))
+        except (ValueError, TypeError, ImportError) as error:
+            raise HTTPException(422, str(error)) from error
 
     @router.post("/gui/tools/{section}/{name}/validate-field")
     def validate_field(section: str, name: str, payload: FieldValidationRequest):

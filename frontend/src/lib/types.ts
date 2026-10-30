@@ -53,6 +53,7 @@ export type Port = {
 };
 export type ToolDescriptor = ToolCard & {
     preparations?: PreparationSpec[];
+    settings?: {config_field:string;title:string;managed_fields:string[]}[];
     schema: Schema;
     defaults: ConfigData;
     input_choices?: Array<{id: string; title: string; alternatives: Array<{title:string; fields:string[]; description:string}>}>;
@@ -113,7 +114,9 @@ export type ResultRow = Record<string, unknown> & {
 };
 export type TimeSeries = {group?: string; label: string; x_label: string; x_unit: string; y_label: string; y_unit: string; points: [number, number, number][]; confidence_interval?: ([number,number] | null)[]; csv: string};
 export type TrajectoryPreview = {label: string; topology: string; coordinates: string; atom_count: number; coordinate_bytes: number; frames: {source_frame: number; time_ns: number; segment: number}[]};
+export type MatrixPreview = {label:string;rows:string[];columns:string[];values:(number|null)[][];csv:string;row_offset?:number;column_offset?:number;total_rows?:number;total_columns?:number};
 export type Analysis = {
+    matrices?: MatrixPreview[];
     structures?: {url:string;format:string;name:string;label:string}[];
     primary_job_id?: string;
     diagnostic_only?: boolean;

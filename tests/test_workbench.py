@@ -33,6 +33,46 @@ class ExampleConfig(BaseConfig):
     options: dict[str, int] = Field(default_factory=dict)
 
 
+def test_shared_settings_descriptor_endpoint_validation_and_review_versions(host, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from caddforge.gui import GuiSettingsSpec
+
+    from caddforge_gui.workbench import ConfigRequest, create_workbench_router
+    workbench,_=host
+    spec,extension=workbench.tools['demo/example']
+    def describe(data):
+        if data.get('options',{}).get('count',0)<0:raise ValueError('Invalid count')
+        return {'engine_name':'Test engine','engine_version':'1.2','source':'installed','fields':[]}
+    spec=replace(spec,settings=(GuiSettingsSpec('options','Test settings',describe,('threshold',)),))
+    workbench.tools['demo/example']=(spec,extension)
+    descriptor=workbench.descriptor('demo','example')
+    assert descriptor['settings']==[{'config_field':'options','title':'Test settings','managed_fields':['threshold']}]
+    assert 'describe' not in json.dumps(descriptor)
+    endpoint=next(route.endpoint for route in create_workbench_router(workbench,lambda:None).routes if route.path.endswith('/settings/{field}'))
+    assert endpoint('demo','example','options',ConfigRequest(config={}))['engine_version']=='1.2'
+    with pytest.raises(HTTPException,match='Invalid count'):
+        endpoint('demo','example','options',ConfigRequest(config={'options':{'count':-1}}))
+    with pytest.raises(HTTPException,match='Unknown'):
+        endpoint('demo','example','unknown',ConfigRequest(config={}))
+    cfg,errors=workbench.validate('demo','example',{'source':str(tmp_path/'input'),'__gui_settings_versions':{'options':'1.2'}})
+    assert not errors and '__gui_settings_versions' not in cfg.model_dump()
+    observed=[]
+    def submit(workflow,cfg,**kwargs):
+        job=Job('settings-test','example',backend='local',run_directory=tmp_path/'owned')
+        job.run_directory.mkdir(exist_ok=True)
+        kwargs['prepared_job_callback'](job)
+        observed.append(job)
+        return job
+    monkeypatch.setattr('caddforge_gui.workbench.submit_workflow',submit)
+    monkeypatch.setattr('caddforge_gui.workbench.detect_available_backends',lambda:{'available':['local']})
+    workbench.submit('demo','example',SubmissionRequest(config={'source':str(tmp_path/'input'),'__gui_settings_versions':{'options':'1.2'}},idempotency_key='settings-reviewed-123'))
+    assert observed[0].metadata['settings_versions']=={'options':'1.2'}
+    with pytest.raises(ValueError,match='version changed'):
+        workbench.submit('demo','example',SubmissionRequest(config={'source':str(tmp_path/'input'),'__gui_settings_versions':{'options':'old'}},idempotency_key='settings-stale-1234'))
+    assert len(observed)==1
+
+
 @pytest.fixture
 def host(tmp_path, monkeypatch):
     spec = GuiToolSpec(
@@ -513,8 +553,8 @@ def test_failed_retry_preparation_is_recorded_and_same_intent_can_retry(host, mo
 
 def test_retry_copy_failure_is_an_actionable_http_conflict(host, monkeypatch):
     import httpx
-
     from caddforge.core.lifecycle import JobPreparationError
+
     from caddforge_gui.app import create_app
 
     workbench, _ = host
@@ -608,9 +648,10 @@ def test_missing_numbers_sort_last_and_receptors_keep_their_real_format(host):
 
 
 def test_progress_batch_is_bounded_and_independent_of_registry_status(host):
-    from pydantic import ValidationError
     from caddforge.core.reporting import JobReporting
     from caddforge.core.runtime_context import context_from_job
+    from pydantic import ValidationError
+
     from caddforge_gui.workbench import ProgressRequest, create_workbench_router
     workbench, _ = host
     root = workbench.config.runs_root / "progress-fixture"
@@ -640,6 +681,7 @@ def test_engine_stage_eta_uses_existing_progress_endpoint(host, stage, kind):
     from caddforge.core.engine_progress import EngineProgressReader, EngineTelemetry
     from caddforge.core.reporting import JobReporting
     from caddforge.core.runtime_context import context_from_job
+
     from caddforge_gui.workbench import ProgressRequest, create_workbench_router
 
     workbench, _ = host

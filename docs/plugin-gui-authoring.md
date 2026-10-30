@@ -93,6 +93,48 @@ survive reloads. Repeated submission with the same key and configuration returns
 same job. Uncertain submissions are retained for reconciliation, not automatically
 resubmitted. An edited configuration creates a new submission intent.
 
+## Structured protocol settings
+
+For an existing dictionary of native-engine overrides, declare
+`GuiSettingsSpec(config_field, title, describe, managed_fields=())` in
+`GuiToolSpec.settings`. The authenticated host endpoint
+`POST /api/v1/gui/tools/{section}/{name}/settings/{field}` calls the pure provider
+with the current config. Do not construct systems, execute engines, or access job
+registries while describing settings. The host owns the searchable, grouped,
+unit-aware controls, changed/default filters, resets and JSON escape hatch.
+Use `common` only for a small set of essential controls with unambiguous labels.
+The host displays these together and initially collapses all remaining protocol
+settings, including search, lambda tables and JSON, under Advanced simulation settings.
+Changed hidden values remain discoverable through a count and Review changes action;
+search and changed-only filtering expand matching groups. Technical field paths and
+default notes live in per-field details. Declared advanced method groups also start
+collapsed and show changed-value counts. Do not promote arbitrary unassigned fields
+when a tool already supplies structured settings, or render empty advanced panels.
+
+Return `engine_name`, `engine_version`, `source` (`installed` or `reference`),
+`warnings`, and `fields`: records with `path`, `label`, `group`, `schema`, `unit`,
+`value`, `default`, `changed`, `common` and optional `description`. Each field schema
+must include its referenced `$defs`. Preserve nullable/zero/false values and
+quantity-array shapes. Scalar quantities use `<number> <unit>`; quantity arrays
+use native-compatible `{val: [...], unit: "..."}` records. Units retain their case.
+`managed_fields` hides redundant top-level scientific controls; it cannot hide
+shared compute settings. Preserve imported override literals until edited.
+
+Derive settings from the installed engine's model and the tool's existing default
+builder. A versioned reference catalogue may be used only when the engine is absent;
+broken installed dependencies must produce an actionable error. Disclose deferred
+native validation for reference catalogues. Reuse the tool's original pure validators
+and override precedence. Native validation on workers remains mandatory; record
+reviewed versions in `job.metadata.settings_versions` and reject mismatches before
+scientific preparation. Browser `__gui_settings_versions` is draft metadata, stripped
+from scientific config. CLI/Python dictionaries and scientific defaults stay unchanged.
+
+Optional `schedules` records have `title`, three ordered `fields` (electrostatics,
+van der Waals, restraints), and `count_field`. The shared table/plot applies all
+three columns and the replica count in one patch. Adding/removing windows is explicit;
+never interpolate a scientific schedule automatically. Native coupled validation is
+still required. Keep independent repeats distinct from lambda replicas.
+
 ## Optional preparation tools
 
 Declare optional upstream work through `GuiToolSpec.preparations`, using
@@ -238,7 +280,7 @@ Do not flatten unbounded native records during a web request.
 
 Write canonical `Result` objects and declare scientific artifacts through `OutputPort`
 and `Result.paths`. A `GuiResultView` describes a capability: metrics, table, poses,
-images, network, or structure. Tables and images can be rendered directly from a `path_key`, without an adapter.
+images, network, structure, timeseries, trajectory, or matrix. Tables and images can be rendered directly from a `path_key`, without an adapter.
 Use `columns=(GuiResultColumn("score", "Score", type="number", unit="kcal/mol"),)`
 on a table view to declare numeric meaning and units. Undeclared CSV columns are
 rendered as strings; the host never guesses units or numerical semantics. A normalized
@@ -356,6 +398,11 @@ engine measurements become old, independently of worker heartbeats. Duplicate
 counters must not refresh freshness. Core `EngineTelemetry`/`EngineProgressReader`
 support bounded invocation-scoped local sidecars, and `run_streaming(on_poll=...)`
 can consume them without changing subprocess results. Keep opaque phases explicit.
+A separate engine interpreter may use a staged observational bundle only after
+qualifying its versions, native launcher and observed signatures. Verify staged
+source hashes, preserve interpreter/arguments/cwd/environment/import behavior, and
+fall back to original execution if observation is unavailable. Do not install
+packages into the external environment or retry science after observer errors.
 Qualify version-specific engine adapters, delegate original calls exactly once,
 and disable unsupported or failed observation without rerunning scientific work.
 Use the existing schema-v2 fields and shared GUI renderer; do not add per-tool ETA
@@ -554,6 +601,25 @@ Do not automatically discard equilibration, join replicas/restarts or infer nati
 thermodynamics from trajectory coordinates. Protein defaults must state both fit and
 measurement selections; nonprotein systems require explicit scientific selections.
 
+
+## Recorded matrix diagnostics
+
+Workers may publish `matrices` in an indexed result payload: at most four records
+per selected view with `label`, `path`, `rows`, `columns` and `csv`. The binary is
+little-endian, row-major float64, exactly `rows * columns * 8` bytes. Dimensions
+are positive integers up to 10000. Paths resolve relative to the manifest and
+must stay inside the registered job. No scientific engine imports occur in HTTP
+requests. The host reads at most 64 by 64 values per matrix using
+`matrix_row_offset`/`matrix_column_offset`; nonfinite values are unavailable.
+The shared heatmap has exact hover/focus values, keyboard navigation, explicit
+zero-based indices, tile-local colour scales and a full CSV download.
+
+Scientific meaning and identities belong in worker manifests. For free energies,
+keep native overall estimates, between-repeat spread, per-leg MBAR errors and
+standard-state corrections distinct. Label recorded error bands by their actual
+meaning; do not invent confidence levels or recompute analysis in web requests.
+Never infer leg/repeat identities from directory names. Failed or prepared-only jobs
+must not imply a complete binding free energy; missing diagnostics remain explicit.
 
 ## Guided inputs, indexed results and checkpoint resume
 

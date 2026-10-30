@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 // Exercise shipped TypeScript and React controls directly, without test-only copies.
-const bundle=await build({stdin:{contents:`export * from './src/components/PreparationSetup';export * from './src/components/StructureResults';export * from './src/components/ResultActions';export * from './src/lib/computeProfiles';export * from './src/components/InputAlternatives';export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
+const bundle=await build({stdin:{contents:`export * from './src/components/StructuredSettings';export * from './src/components/MatrixResults';export * from './src/components/PreparationSetup';export * from './src/components/StructureResults';export * from './src/components/ResultActions';export * from './src/lib/computeProfiles';export * from './src/components/InputAlternatives';export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
 const entries=new Map();globalThis.window={__BASE_PATH__:'/caddforge'};
 globalThis.sessionStorage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value),removeItem:key=>entries.delete(key)};
 globalThis.localStorage=globalThis.sessionStorage;
@@ -470,4 +470,49 @@ test('static structures load on demand and large downstream action sets remain c
  assert.match(markup,/Choose a tool/);assert.equal((markup.match(/<button/g)||[]).length,1);assert.match(markup,/disabled=""/);
  entries.set('caddforge:compute-profiles',JSON.stringify([{name:'My profile',config:{backend:'local'}}]));
  assert.equal(module.computeProfiles().at(-1).name,'My profile');entries.delete('caddforge:compute-profiles');
+});
+
+
+test('structured protocol settings render typed unit controls without replacing raw overrides',()=>{
+ const fields=[{path:'simulation.duration',label:'Production length',group:'Alchemical sampling',schema:{type:'number'},unit:'nanosecond',default:'2.0 nanosecond',value:'2.0 nanosecond',common:true,changed:false},
+ {path:'engine.enabled',label:'Enable feature',group:'Engine',schema:{type:'boolean'},unit:null,default:false,value:false,common:true,changed:false},
+ {path:'box',label:'Box size',group:'Advanced box',schema:{anyOf:[{type:'array',items:{type:'number'}},{type:'null'}]},unit:'nanometer',default:null,value:{val:[30,30,30],unit:'angstrom'},common:true,changed:true}];
+ const config={overrides:{'simulation.duration':'2 nanosecond','engine.enabled':false}},original=JSON.stringify(config);
+ const html=renderToStaticMarkup(createElement(module.SettingsControls,{descriptor:{schema:{properties:{overrides:{type:'object'}}}},config,onChange:()=>{},onBusy:()=>{},errors:[],spec:{config_field:'overrides',title:'Simulation settings',managed_fields:[]},catalog:{engine_name:'Example engine',engine_version:'1.2',source:'installed',warnings:[],fields}}));
+ assert.match(html,/Production length \(ns\)/);assert.doesNotMatch(html,/Production length \(Ns\)/);
+ assert.match(html,/Example engine 1.2/);assert.match(html,/Find an advanced setting/);
+ assert.match(html,/Only changed settings/);assert.match(html,/Details and default/);assert.equal((html.match(/>Changed<\/span>/g)||[]).length,1);
+ assert.match(html,/<option value="false" selected="">Disabled/);
+ assert.match(html,/Unit: angstrom/);assert.match(html,/value="30"/);
+ assert.equal(JSON.stringify(config),original);
+});
+
+test('lambda schedules and matrix heatmaps expose linked counts and exact recorded values',()=>{
+ const fields=['Electrostatics','Van der Waals','Restraints'].map((label,i)=>({path:String(i),label}));
+ const schedule=renderToStaticMarkup(createElement(module.LambdaSchedule,{title:'Complex lambda schedule',fields,values:[[0,1],[0,1],[0,1]],onChange:()=>{}}));
+ assert.match(schedule,/2 lambda windows \/ replicas/);assert.match(schedule,/Apply table and replica count/);
+ const heatmap=renderToStaticMarkup(createElement(module.MatrixResults,{matrices:[{label:'Overlap',rows:['64'],columns:['0','1'],values:[[.123456789,null]],csv:'/test.csv',row_offset:64,column_offset:0,total_rows:100,total_columns:2}],onPage:()=>{}}));
+ assert.match(heatmap,/Row 64, column 0: 0.123456789/);assert.match(heatmap,/Row 64, column 1: Unavailable/);
+ assert.match(heatmap,/Download complete CSV/);assert.match(heatmap,/More rows/);
+});
+
+
+test('protocol setup initially exposes only key controls and keeps changed advanced values discoverable',()=>{
+ const primary=['Repeats','Complex production','Solvent production','Temperature'].map((label,index)=>({path:`primary.${index}`,label,group:'Sampling',schema:{type:'number'},unit:null,default:1,value:1,common:true,changed:false}));
+ const secondary={path:'equilibration.duration',label:'Equilibration duration',group:'Pre-equilibration',schema:{type:'number'},unit:null,default:2,value:3,common:false,changed:true};
+ const schedule=['lambda.elec','lambda.vdw','lambda.restraints'].map(path=>({path,label:path,group:'Lambda',schema:{type:'array',items:{type:'number'}},unit:null,default:[0,1],value:[0,1],common:false,changed:false}));
+ const count={path:'replicas',label:'Replicas',group:'Lambda',schema:{type:'integer'},unit:null,default:2,value:2,common:false,changed:false};
+ const html=renderToStaticMarkup(createElement(module.SettingsControls,{descriptor:{schema:{properties:{overrides:{type:'object'}}}},config:{overrides:{}},onChange:()=>{},onBusy:()=>{},errors:[],spec:{config_field:'overrides',title:'Simulation settings',managed_fields:[]},catalog:{engine_version:'1.2',source:'installed',warnings:[],fields:[...primary,secondary,...schedule,count],schedules:[{title:'Lambda schedule',fields:schedule.map(field=>field.path),count_field:'replicas'}]}}));
+ // Native details hide their whole subtree, including search, JSON and schedule controls.
+ const hidden=[],visible=[];
+ for(const match of html.matchAll(/<\/?details\b[^>]*>|<(?:input|select|textarea)\b[^>]*>/g)){
+  const tag=match[0];
+  if(tag.startsWith('</details'))hidden.pop();
+  else if(tag.startsWith('<details'))hidden.push(!/\sopen(?:=|\s|>)/.test(tag));
+  else if(!hidden.some(Boolean))visible.push(tag);
+ }
+ assert.equal(visible.length,4);
+ assert.match(html,/<details class="advanced"><summary>Advanced simulation settings · 1 changed/);
+ assert.match(html,/1 advanced setting differs from defaults/);assert.match(html,/Review changes/);
+ assert.match(html,/Equilibration duration/);assert.match(html,/Lambda schedule/);assert.match(html,/Custom overrides \/ JSON/);
 });

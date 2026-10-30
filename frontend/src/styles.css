@@ -106,3 +106,6 @@ svg{vertical-align:middle} .icon{width:17px;height:17px;flex-shrink:0;stroke-wid
 .plot-modal .series-plot{height:min(65dvh,650px)}.plot-modal .series-plot-note{padding:0 10px 5px}
 @media(max-width:1100px){.series-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.series-chart .panel-head{padding:12px;gap:8px}.series-chart h3{font-size:13px}.plot-modal .modal-head{padding:14px}.plot-modal .modal-body{padding:8px}.plot-modal .modal-foot{padding:10px;flex-wrap:wrap}}
+
+/* Secondary metadata stays out of the main setup controls. */
+.setting-info{margin-top:6px;color:var(--muted);font-size:10px}.setting-info>summary{cursor:pointer}.setting-info code{display:block;overflow-wrap:anywhere;margin-top:6px}
