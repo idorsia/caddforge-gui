@@ -16,7 +16,7 @@ from caddforge_gui.config import GuiConfig
 def test_export_endpoints_are_authenticated_and_only_enqueue(tmp_path, monkeypatch):
     monkeypatch.setattr("caddforge_gui.app.discover_gui_extensions", lambda: [])
 
-    async def inline(function, *args, **kwargs):
+    async def inline(function, /, *args, **kwargs):
         return function(*args, **kwargs)
 
     monkeypatch.setattr("fastapi.routing.run_in_threadpool", inline)

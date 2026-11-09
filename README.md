@@ -28,6 +28,22 @@ npm run build
 
 This builds static assets into `caddforge-gui/src/caddforge_gui/static`.
 
+## Testing
+
+Test the built wheel in a fresh environment with the dependencies used by release CI:
+
+```bash
+python -m pip install dist/*.whl pytest packaging httpx
+python scripts/run_ci_tests.py
+python -m pip check
+```
+
+Host tests use lightweight tool declarations and do not require scientific plugins.
+Integration tests for actual GaMD and preparation declarations additionally run when
+MD >=0.15.0 and, for preparation, docking >=0.8.0 are installed. Older or absent
+plugins produce explicit skips for those integrations; a broken compatible plugin
+still fails. This keeps GUI publication before the plugins that depend on it.
+
 ## Run
 
 ```bash

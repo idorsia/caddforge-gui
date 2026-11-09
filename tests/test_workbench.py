@@ -357,7 +357,7 @@ def test_http_contract_authorization_schema_and_validation(host, monkeypatch):
     extension = workbench.tools["demo/example"][1]
     monkeypatch.setattr("caddforge_gui.app.discover_gui_extensions", lambda: [extension])
 
-    async def inline(function, *args, **kwargs):
+    async def inline(function, /, *args, **kwargs):
         return function(*args, **kwargs)
 
     monkeypatch.setattr("fastapi.routing.run_in_threadpool", inline)
@@ -401,7 +401,7 @@ def test_job_deletion_http_preview_authorization_files_and_active_children(host,
     workbench, _ = host
     monkeypatch.setattr("caddforge_gui.app.discover_gui_extensions", lambda: [])
 
-    async def inline(function, *args, **kwargs):
+    async def inline(function, /, *args, **kwargs):
         return function(*args, **kwargs)
 
     monkeypatch.setattr("fastapi.routing.run_in_threadpool", inline)
@@ -560,7 +560,7 @@ def test_retry_copy_failure_is_an_actionable_http_conflict(host, monkeypatch):
     workbench, _ = host
     monkeypatch.setattr("caddforge_gui.app.discover_gui_extensions", lambda: [])
 
-    async def inline(function, *args, **kwargs):
+    async def inline(function, /, *args, **kwargs):
         return function(*args, **kwargs)
 
     monkeypatch.setattr("fastapi.routing.run_in_threadpool", inline)
@@ -753,7 +753,7 @@ def test_cancelled_family_http_reconciliation_and_deletion(host, monkeypatch, ph
     cfg = workbench.config
     monkeypatch.setattr("caddforge_gui.app.discover_gui_extensions", list)
 
-    async def inline(function, *args, **kwargs):
+    async def inline(function, /, *args, **kwargs):
         return function(*args, **kwargs)
 
     monkeypatch.setattr("fastapi.routing.run_in_threadpool", inline)
@@ -812,7 +812,7 @@ def test_task_action_counts_include_other_pages_mixed_legacy_and_nested_children
     cfg = workbench.config
     monkeypatch.setattr("caddforge_gui.app.discover_gui_extensions", list)
 
-    async def inline(function, *args, **kwargs):
+    async def inline(function, /, *args, **kwargs):
         return function(*args, **kwargs)
 
     monkeypatch.setattr("fastapi.routing.run_in_threadpool", inline)

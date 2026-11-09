@@ -12,11 +12,17 @@ from caddforge_gui.preparations import compile_workflow, configuration_draft, va
 from caddforge_gui.workbench import Workbench
 
 
+@pytest.fixture(autouse=True)
+def require_preparation_plugins(require_plugin_versions):
+    """These integration tests exercise actual scientific plugin declarations."""
+    require_plugin_versions({"caddforge-md": "0.15.0", "caddforge-docking": "0.8.0"})
+
+
 def fixture(tmp_path, monkeypatch):
     extensions = [e for e in discover_gui_extensions() if e.plugin_id in {"md", "docking"}]
     monkeypatch.setattr("caddforge_gui.app.discover_gui_extensions", lambda: extensions)
 
-    async def inline(fn, *args, **kwargs):
+    async def inline(fn, /, *args, **kwargs):
         return fn(*args, **kwargs)
 
     monkeypatch.setattr("fastapi.routing.run_in_threadpool", inline)

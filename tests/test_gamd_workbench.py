@@ -4,11 +4,18 @@ import asyncio
 from types import SimpleNamespace
 
 import httpx
+import pytest
 from caddforge.core import Job, JobStatus
 from caddforge.core.job_registry import record_job
 
 from caddforge_gui.app import create_app
 from caddforge_gui.config import GuiConfig
+
+
+@pytest.fixture(autouse=True)
+def require_gamd_plugin(require_plugin_versions):
+    """The GUI can release before the optional GaMD plugin is installed."""
+    require_plugin_versions({"caddforge-md": "0.15.0"})
 
 
 def app_fixture(tmp_path, monkeypatch):
@@ -17,7 +24,7 @@ def app_fixture(tmp_path, monkeypatch):
     extension = next(e for e in discover_gui_extensions() if e.plugin_id == "md")
     monkeypatch.setattr("caddforge_gui.app.discover_gui_extensions", lambda: [extension])
 
-    async def inline(fn, *args, **kwargs):
+    async def inline(fn, /, *args, **kwargs):
         return fn(*args, **kwargs)
 
     monkeypatch.setattr("fastapi.routing.run_in_threadpool", inline)
