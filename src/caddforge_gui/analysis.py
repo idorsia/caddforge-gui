@@ -109,7 +109,7 @@ class AnalysisStore:
                     f"{view.title}: the declared artifact is unavailable."
                 )
                 continue
-            if view.kind in {"table", "poses"}:
+            if view.kind in {"table", "poses", "alignments"}:
                 columns = [asdict(column) for column in view.columns]
                 if not columns:
                     with path.open(newline="", encoding="utf-8") as handle:
@@ -335,7 +335,8 @@ class AnalysisStore:
                     "size": path.stat().st_size,
                     "mtime": path.stat().st_mtime_ns,
                     "columns": columns,
-                    "version": 2,
+                    "version": 3,
+                    "kind": source.get("kind"),
                 },
                 sort_keys=True,
             ).encode()
@@ -364,7 +365,9 @@ class AnalysisStore:
                             raise HTTPException(
                                 422, "Pose manifest is missing a stable pose identity"
                             )
-                        identity = row.get("pose_id") or f"row-{ordinal}"
+                        if source.get("kind") == "alignments" and not row.get("alignment_id"):
+                            raise HTTPException(422, "Alignment manifest is missing a stable alignment identity")
+                        identity = row.get("alignment_id") if source.get("kind") == "alignments" else row.get("pose_id") or f"row-{ordinal}"
                         if conn.execute(
                             "SELECT 1 FROM rows WHERE identity=?", (identity,)
                         ).fetchone():
@@ -427,15 +430,17 @@ class AnalysisStore:
         items = []
         for (encoded,) in rows:
             row = json.loads(encoded)
-            if source.get("kind") != "poses":
+            if source.get("kind") not in {"poses", "alignments"}:
                 items.append(row)
                 continue
             scene = {}
-            for component, column in (
+            alignment = source.get("kind") == "alignments"
+            components = (("candidate", "candidate_file"), ("reference", "reference_file")) if alignment else (
                 ("ligand", "pose_file"),
                 ("receptor", "receptor_file"),
                 ("complex", "complex_file"),
-            ):
+            )
+            for component, column in components:
                 value = row.get(column)
                 if not value:
                     continue
@@ -455,15 +460,15 @@ class AnalysisStore:
                     fmt = "sdf"
                 if fmt == "cif":
                     fmt = "mmcif"
-                if component == "ligand" and fmt != "sdf":
+                if (component == "ligand" or alignment) and fmt != "sdf":
                     row["scene_error"] = (
                         "A chemistry-preserving SDF ligand is required for this view."
                     )
                     continue
                 record_index = None
-                if component == "ligand" and fmt == "sdf":
+                if (component == "ligand" or alignment) and fmt == "sdf":
                     try:
-                        record_index = int(row["source_record_index"])
+                        record_index = int(row[f"{component}_record_index"] if alignment else row["source_record_index"])
                         if record_index < 1:
                             raise ValueError("Invalid record index")
                     except (KeyError, TypeError, ValueError):
@@ -484,10 +489,12 @@ class AnalysisStore:
                     "source_record_index": record_index,
                     "name": structure.name,
                 }
-            if "ligand" not in scene:
+            if ("candidate" if alignment else "ligand") not in scene:
                 row.setdefault(
-                    "scene_error", "No unambiguous ligand structure is recorded for this result."
+                    "scene_error", "No exact candidate structure is recorded for this result." if alignment else "No unambiguous ligand structure is recorded for this result."
                 )
+            if alignment and "reference" not in scene:
+                row.setdefault("scene_error", "No exact reference structure is recorded for this alignment.")
             row["scene"] = scene
             items.append(row)
         return finite_json({**base, "items": items, "total": total, "columns": columns})

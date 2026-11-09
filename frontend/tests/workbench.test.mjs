@@ -516,3 +516,20 @@ test('protocol setup initially exposes only key controls and keeps changed advan
  assert.match(html,/1 advanced setting differs from defaults/);assert.match(html,/Review changes/);
  assert.match(html,/Equilibration duration/);assert.match(html,/Lambda schedule/);assert.match(html,/Custom overrides \/ JSON/);
 });
+
+
+test('molecular alignment displays both exact SDF models with distinct representations',async()=>{
+ const molstar=productionMolstar(),lib=molstar.lib;
+ const plugin=new lib.plugin.PluginContext(lib.plugin.DefaultPluginSpec());await plugin.init();
+ try{
+  const reference=await module.parseSceneStructure(plugin,ligandSdf,'sdf');
+  const candidate=await module.parseSceneStructure(plugin,ligandSdf.replace('3.0000','5.0000'),'sdf');
+  const scene=await module.combineSceneStructures(plugin,molstar,[reference,candidate]);
+  await module.representAlignment(plugin,[reference,candidate],false);
+  assert.equal(scene.obj.data.models.length,2);
+  assert.equal(reference.obj.data.units[0].conformation.x(0),3);
+  assert.equal(candidate.obj.data.units[0].conformation.x(0),5);
+  const colors=[...plugin.state.data.cells.values()].filter(cell=>cell.transform.params?.colorTheme?.name==='uniform').map(cell=>cell.transform.params.colorTheme.params.value);
+  assert.ok(colors.includes(0xaaaaaa));assert.ok(colors.includes(0x4eb8db));
+ }finally{plugin.dispose();}
+});

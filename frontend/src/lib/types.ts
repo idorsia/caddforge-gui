@@ -101,11 +101,14 @@ export type SceneResource = {
     source_record_index?: number;
 };
 export type ResultRow = Record<string, unknown> & {
+    alignment_id?: string;
     pose_id?: string;
     ligand?: string;
     ligand_id?: string;
     pose_rank?: number;
     scene?: {
+        candidate?: SceneResource;
+        reference?: SceneResource;
         ligand?: SceneResource;
         receptor?: SceneResource;
         complex?: SceneResource;

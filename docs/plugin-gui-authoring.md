@@ -699,3 +699,16 @@ Workers still verify binary checkpoint compatibility and scientific artifacts; n
 fallback may silently change scientific behavior. The first GUI implementation
 keeps original compute/scientific settings read-only. Slurm stop observations use
 bounded scheduler batches, and shared Tasks rows show measured child progress.
+
+## Molecular alignment results
+
+`GuiResultView("alignments", path_key="alignment_manifest_csv")` reuses the shared
+indexed table and molecular viewer for exact candidate/reference pairs. A normalized
+CSV declares unique `alignment_id`, `candidate_id`, `candidate_file`, `reference_file`,
+positive one-based `candidate_record_index` and `reference_record_index`, and
+`coordinate_frame`. Optional outcome/error columns describe failed candidates without
+inventing structures or scores. Declare numeric score columns explicitly. The worker
+must save both structures from the same alignment operation; a representative reference
+from another pair is insufficient. The host serves the exact recorded SDF records,
+uses candidate/reference labels and preserves coordinates without implicit alignment.
+Missing pair evidence leaves the overlay unavailable; legacy tables remain usable.

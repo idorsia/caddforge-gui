@@ -89,3 +89,15 @@ export async function loadTrajectoryPreview(plugin: any, molstar: any, topologyT
 export async function setTrajectoryFrame(plugin: any, model: any, index: number): Promise<void> {
     await plugin.state.data.build().to(model).update({modelIndex: index}).commit();
 }
+
+/** Show recorded reference (grey) and candidate (blue) without changing coordinates. */
+export async function representAlignment(plugin: any, sources: any[], hydrogens: boolean): Promise<void> {
+    for (let index = 0; index < sources.length; index++) {
+        const component = await plugin.builders.structure.tryCreateComponentStatic(sources[index], 'all');
+        if (component) await plugin.builders.structure.representation.addRepresentation(component, {
+            type: 'ball-and-stick', color: 'uniform',
+            colorParams: {value: index === sources.length - 1 ? 0x4eb8db : 0xaaaaaa},
+            typeParams: {ignoreHydrogens: !hydrogens},
+        });
+    }
+}

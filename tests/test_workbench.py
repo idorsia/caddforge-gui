@@ -928,3 +928,23 @@ def test_submission_merges_native_sources_but_only_retains_explicit_draft_inputs
         ),
     )
     assert job.metadata['source_job_ids']==['native-historical-source',source.id]
+
+
+def test_alignment_scene_preserves_both_exact_records(host):
+    from dataclasses import replace
+    store, job, pose = analysis_fixture(host, rows=2)
+    table = Path(job.run_directory)/'alignments.csv'
+    with table.open('w', newline='') as stream:
+        writer = csv.DictWriter(stream, ['alignment_id', 'candidate_id', 'candidate_file', 'reference_file', 'candidate_record_index', 'reference_record_index', 'score'])
+        writer.writeheader()
+        writer.writerow(dict(alignment_id='pair-a', candidate_id='a', candidate_file=pose, reference_file=pose,
+                             candidate_record_index=2, reference_record_index=1, score=0.75))
+    workbench, _ = host
+    spec, extension = workbench.tools['demo/example']
+    workbench.tools['demo/example'] = (replace(spec, analysis_adapter=lambda j,r: {
+        'kind':'alignments', 'table_path':table, 'columns':[{'key':'score','label':'Similarity','type':'number'}]}), extension)
+    row, = store.page(job.id)['items']
+    assert row['alignment_id'] == 'pair-a' and row['score'] == 0.75
+    assert row['scene']['candidate']['url'].endswith('record_index=2')
+    assert row['scene']['reference']['url'].endswith('record_index=1')
+    assert 'receptor' not in row['scene']
