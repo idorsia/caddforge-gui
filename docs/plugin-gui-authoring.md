@@ -404,11 +404,13 @@ counters must not refresh freshness. Core `EngineTelemetry`/`EngineProgressReade
 support bounded invocation-scoped local sidecars, and `run_streaming(on_poll=...)`
 can consume them without changing subprocess results. Keep opaque phases explicit.
 A separate engine interpreter may use a staged observational bundle only after
-qualifying its versions, native launcher and observed signatures. Verify staged
+checking its native launcher and observed capabilities. Engine versions alone
+must not reject compatible observation. Use bounded isolated behavioral probes
+with content-based cache invalidation and guarded runtime measurement validation. Verify staged
 source hashes, preserve interpreter/arguments/cwd/environment/import behavior, and
 fall back to original execution if observation is unavailable. Do not install
 packages into the external environment or retry science after observer errors.
-Qualify version-specific engine adapters, delegate original calls exactly once,
+Qualify engine capabilities, delegate original calls exactly once,
 and disable unsupported or failed observation without rerunning scientific work.
 Use the existing schema-v2 fields and shared GUI renderer; do not add per-tool ETA
 endpoints, components or background monitoring jobs.
