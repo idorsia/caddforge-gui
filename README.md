@@ -2,7 +2,7 @@
 
 Install this plugin with `python -m pip install caddforge-gui`. It depends directly
 on `caddforge-core`; Python imports and CLI commands still use `caddforge`.
-The unreleased workbench source requires coordinated core `>=0.23.1.dev0` source builds.
+This release (0.7.0) requires `caddforge-core>=0.24.0`; GUI integrations use `caddforge-gui>=0.7.0`.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
@@ -34,11 +34,10 @@ This builds static assets into `caddforge-gui/src/caddforge_gui/static`.
 caddforge gui --host 0.0.0.0 --port 8000
 ```
 
-## Scientific workbench (unreleased source)
+## Scientific workbench
 
-The redesigned GUI follows the approved design in `design/mockup`. Install the
-coordinated current source checkouts of core, GUI, docking, MD and FEP to use it;
-the existing published GUI 0.6.0 does not contain this redesign.
+GUI 0.7.0 provides the scientific workbench with core 0.24.0 and the compatible
+plugin versions in bundle 0.25.0. The approved design lives in `design/mockup`.
 
 - Overview, searchable/paged Jobs, Tools and Settings use a common light/dark shell.
 - Every exposed tool uses Inputs → Method → Compute → Review. Models supply actual
@@ -112,10 +111,10 @@ and `pypi` environment before pushing release tags. Runtime CADDForge
 dependencies must already be available publicly; publish core first,
 and publish docking/descriptors before MD.
 
-## Standard worker reporting (unreleased source)
+## Standard worker reporting
 
-All six workbench tools now use common worker activity and canonical stage snapshots.
-GaMD is aligned with the same contract without adding it to the GUI catalog.
+Workbench tools use common worker activity and canonical stage snapshots, including
+PheSA, docking, OpenFE, plain MD, GaMD, structure preparation and trajectory analysis.
 Measured work gets a current-stage percentage and ETA; opaque engine work shows its
 stage, live output, heartbeat and an explicit unavailable ETA. Replica/edge/job counts
 remain separate from scientific stage percentages. Heartbeats do not claim advancement.

@@ -1,10 +1,9 @@
 # Exposing a tool to the scientific workbench
 
-This is the contract for new GUI tools. It is implemented by the host and the docking,
-OpenBPMD and OpenFE extensions. The workbench is unreleased source work following GUI
-0.6.0 and core 0.23.0; it requires these coordinated source changes. Installing the
-previous public releases alone does not supply this contract. No package versions or
-release tags have been changed as part of this redesign.
+This is the contract for new GUI tools in GUI 0.7.0 and core 0.24.0. It is
+implemented by the host and the descriptors, docking, MD and OpenFE extensions.
+Use the compatible component versions in the documentation version matrix.
+The host owns shared setup, execution, progress and result interactions.
 
 ## Ownership and registration
 
