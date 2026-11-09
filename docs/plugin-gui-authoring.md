@@ -161,7 +161,12 @@ preparations = (
 ```
 
 Bindings map provider OutputPort names to consumer InputPort names. Include every
-coupled chemistry record, not just coordinates. `compatibility(raw_config)` returns
+coupled chemistry record, not just coordinates. Bound outputs are required by the
+compiled preparation stage even when a provider declares them optional for standalone
+use. Providers must verify applicable artifacts before reporting success and may
+explain inapplicable outputs through `Result.extra["unavailable_outputs"]`, mapping
+result path keys to plain-text reasons. Core includes these reasons in missing-output
+errors; it never substitutes fabricated artifacts or drops a coupled input. `compatibility(raw_config)` returns
 explicit blockers and must tolerate incomplete drafts; `defaults(raw_config)` may
 suggest actual compatible model settings. Both are pure, cheap presentation policies:
 no engines, job submission or filesystem scans. Provider absence disables the option

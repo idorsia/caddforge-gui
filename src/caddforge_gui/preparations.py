@@ -150,7 +150,7 @@ def compile_workflow(
             "tool": spec.tool_id,
             "config": prep.model_dump(mode="json"),
             "outputs": {
-                alias: {"path": port.result_path_key, "kind": port.kind, "required": port.required}
+                alias: {"path": port.result_path_key, "kind": port.kind, "required": port.required or alias in spec.output_bindings}
                 for alias, port in provider_outputs.items()
                 if alias != "output_dir"
             },
