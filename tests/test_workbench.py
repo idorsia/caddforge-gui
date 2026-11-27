@@ -121,6 +121,7 @@ def test_schema_defaults_validation_and_owned_paths(host, tmp_path):
         "job_name",
         "registry_path",
         "run_directory",
+        "distribution",
     }
     cfg, errors = workbench.validate(
         "demo",
@@ -138,6 +139,20 @@ def test_schema_defaults_validation_and_owned_paths(host, tmp_path):
     cfg, errors = workbench.validate("demo", "example", {"enabled": "invalid"})
     assert cfg is None
     assert {e["loc"][0] for e in errors} == {"source", "enabled"}
+
+
+def test_distribution_controls_follow_declared_capability_without_constructing_workflow(host, tmp_path):
+    from caddforge.core import SplitContract
+    workbench, tool = host
+    assert "distribution" in workbench.descriptor("demo", "example")["managed_fields"]
+    tool.plugin.split_contracts = (SplitContract("source", prepare=lambda *a: (), collect=lambda *a: None),)
+    tool.workflow_cls = lambda cfg: (_ for _ in ()).throw(AssertionError("Validation must not construct a workflow"))
+    descriptor = workbench.descriptor("demo", "example")
+    assert "distribution" in descriptor["compute_fields"]
+    assert "distribution" not in descriptor["managed_fields"]
+    cfg, errors = workbench.validate("demo", "example", {"source": str(tmp_path / "input"),
+        "distribution": {"enabled": True, "chunk_size": 100}})
+    assert not errors and cfg.distribution.enabled
 
 
 def test_submission_replay_is_durable_and_retains_upload(host, monkeypatch):

@@ -41,6 +41,13 @@ class ConfigRequest(BaseModel):
 
     config: dict[str, Any] = Field(default_factory=dict)
     preparations: dict[str, dict[str, Any]] = Field(default_factory=dict, max_length=20)
+    orchestration: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("orchestration")
+    @classmethod
+    def validate_orchestration(cls, value):
+        from caddforge.pipeline.spec import OrchestrationConfig
+        return OrchestrationConfig.model_validate(value).model_dump(mode="json", exclude_unset=True)
 
     @field_validator("preparations")
     @classmethod
@@ -141,6 +148,8 @@ class Workbench:
         descriptor, extension, tool = self.resolve(section, name)
         schema = tool.config_cls.model_json_schema()
         properties = schema.get("properties", {})
+        distributable = any(callable(c.prepare) and callable(c.collect)
+                            for c in getattr(tool.plugin, "split_contracts", ()))
         if set(descriptor.fixed_fields) - properties.keys():
             raise ValueError("Unknown fixed GUI configuration field")
         if set(descriptor.fixed_fields) & BaseConfig.model_fields.keys():
@@ -192,7 +201,9 @@ class Workbench:
                 }
             )
         from .preparations import descriptors as preparation_descriptors
+        from caddforge.pipeline.spec import OrchestrationConfig
         return {
+            "orchestration_schema": OrchestrationConfig.model_json_schema(),
             "tool_id": descriptor.tool_id,
             "title": descriptor.title,
             "description": descriptor.description,
@@ -220,8 +231,10 @@ class Workbench:
                 key
                 for key in BaseConfig.model_fields
                 if key not in {"run_directory", "registry_path", "job_name"}
+                and (key != "distribution" or distributable)
             ],
-            "managed_fields": ["run_directory", "registry_path", *descriptor.fixed_fields],
+            "managed_fields": ["run_directory", "registry_path", *descriptor.fixed_fields,
+                               *([] if distributable else ["distribution"])],
         }
 
     def validate(
@@ -233,6 +246,7 @@ class Workbench:
         editor_state = data.pop("__gui_editor_state", {})
         data.pop("__gui_input_choices", None)
         data.pop("__gui_preparations", None)
+        data.pop("__gui_orchestration", None)
         data.pop("__gui_source_job_ids", None)
         data.pop("__gui_settings_versions", None)
         for editor in descriptor.editors:
@@ -265,6 +279,12 @@ class Workbench:
             return None, jsonable_encoder(error.errors(include_context=False, include_url=False))
         if validated.backend not in descriptor.backends:
             return None, [{"loc": ["backend"], "msg": "Backend is not supported by this tool"}]
+        if validated.distribution.enabled:
+            from caddforge.core.distribution import resolve_contract
+            try:
+                resolve_contract(None, validated, tool=tool)
+            except ValueError as error:
+                return None, [{"loc": ["distribution"], "msg": str(error)}]
         return validated, []
 
     def _prior_intent(self, record_path: Path, fingerprint: str) -> Job | None:
@@ -339,7 +359,7 @@ class Workbench:
         directory = self.state_root / "submissions" / identity
         fingerprint = hashlib.sha256(
             json.dumps(
-                {"tool": descriptor.tool_id, "config": payload.config, "preparations": payload.preparations},
+                {"tool": descriptor.tool_id, "config": payload.config, "preparations": payload.preparations, "orchestration": payload.orchestration},
                 sort_keys=True,
                 separators=(",", ":"),
                 allow_nan=False,
@@ -383,6 +403,8 @@ class Workbench:
                 combined = bool(prepared_stages)
                 if combined:
                     cfg, workflow = preparations.compile_workflow(self, section, name, cfg, prepared_stages)
+                    from caddforge.pipeline.spec import OrchestrationConfig
+                    cfg.pipeline.orchestration = OrchestrationConfig.model_validate(payload.orchestration)
                 else:
                     workflow = tool.workflow_cls(cfg)
 
@@ -432,6 +454,7 @@ class Workbench:
                         local_async=cfg.backend == "local",
                         input_ports=() if combined else tuple(getattr(tool.plugin, "input_ports", ())),
                         prepared_job_callback=prepared,
+                        defer_submission=bool(cfg.distribution.enabled and cfg.backend == "slurm"),
                     )
                 except JobPreparationError as error:
                     self._preparation_failed(record_path, record, error)

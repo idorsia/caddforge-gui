@@ -1,6 +1,6 @@
 # Exposing a tool to the scientific workbench
 
-This is the contract for new GUI tools in GUI 0.7.0 and core 0.24.0. It is
+This is the contract for new GUI tools in GUI 0.8.0 and core 0.25.0. It is
 implemented by the host and the descriptors, docking, MD and OpenFE extensions.
 Use the compatible component versions in the documentation version matrix.
 The host owns shared setup, execution, progress and result interactions.
@@ -178,7 +178,7 @@ scheduler requests. The user can explicitly select a separate shared profile or
 individual compute fields. Never silently downgrade resources. The host validates
 both original models, retains inputs and custom assets before dispatch and compiles
 `prepare → calculate` using core's registered `pipeline/run` coordinator. The
-coordinator is local; each stage uses its own selected native backend. It uses the
+coordinator follows the pipeline orchestration policy; all-Slurm chains use a Slurm coordinator. It uses the
 existing pipeline binder, registered child jobs and durable submission intents.
 Scientific workers remain registry-disabled; only this explicitly marked local
 coordinator may register stages. Do not implement per-tool background threads,
@@ -713,3 +713,65 @@ must save both structures from the same alignment operation; a representative re
 from another pair is insufficient. The host serves the exact recorded SDF records,
 uses candidate/reference labels and preserves coordinates without implicit alignment.
 Missing pair evidence leaves the overlay unavailable; legacy tables remain usable.
+
+## Distributed tool execution (release candidate)
+
+The host exposes `BaseConfig.distribution` in Compute only for tools declaring
+applicable `SplitContract.prepare` and `.collect` policies. Review and persisted
+configuration use the same Pydantic schema as CLI/Python. Validation selects an
+explicit independent input contract; it never infers work from lists or their
+lengths. Preparing/chunking libraries happens in the existing durable local
+coordinator, outside HTTP requests. Allocated scientific workers stay
+registry-disabled. Reuse shared family tasks, progress, logs, cancellation,
+reviewed resume, deletion and exports. Large molecular resources may stay in child
+directories; combined manifests must preserve exact pair identities and owned paths.
+
+Distributed adapters declare `verify(job, config, result)` to validate committed
+artifacts in workers before reuse. Declare `retains_inputs=True` only when the
+prepared chunks and shared inputs are independent verified copies; recovery may
+then proceed after original external sources disappear. Inspection stays bounded
+and does not hash scientific files in HTTP requests.
+
+
+### Slurm execution independence (release candidate)
+
+Standalone distributed Slurm jobs submit all chunk arrays (or individual jobs)
+and an all-done collector before reporting submission success. The collector uses
+the original parent identity and writes the canonical pooled result directly;
+there is no local pipeline wrapper or completion monitor. Input preparation can
+still take time before submission is acknowledged.
+
+Pipelines select a Slurm coordinator when all scientific stages use Slurm. Mixed
+scientific backends are rejected. Generic built-ins run on the coordinator. The
+coordinator uses atomic execution-family declarations on shared storage, without
+accessing the central SQLite registry. CLI/GUI reconciliation imports owned child
+declarations; no status query performs science or advances the pipeline.
+
+```yaml
+orchestration:
+  backend: auto
+  compute:
+    slurm_partition: coordinator
+    slurm_time: '2-00:00:00'
+    slurm_cpus_per_task: 1
+    sbatch_options: ['--mem=4G']
+```
+
+Coordinator defaults are one node/task/CPU, no inherited GPU requests, and the
+scheduler's default memory and wall time. Partition, account and environment are
+inherited from the first scientific stage; `orchestration.compute` overrides them.
+Set a wall time covering the entire pipeline. Stage compute settings remain
+independent. A foreground pipeline command waits for the remote coordinator;
+`--detach` returns after coordinator acknowledgement. Disconnecting the caller
+does not stop remote execution.
+
+Compute nodes must provide Slurm client commands, the required plugin environment,
+and access to shared run/input paths. Missing prerequisites fail explicitly without
+falling back to the submitting machine. Interrupted or ambiguous submissions retain
+their evidence and require reconciliation before retrying. Existing recorded job
+hierarchies are not rewritten automatically.
+
+GUI submission preparation runs in a short-lived local operation. A `preparing`
+submission phase is not acknowledgement of the complete Slurm graph; the operation
+exits after dispatch and never monitors scientific completion. Only acknowledged
+submissions have the submitting-machine independence guarantee.
