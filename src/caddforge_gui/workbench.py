@@ -454,7 +454,7 @@ class Workbench:
                         local_async=cfg.backend == "local",
                         input_ports=() if combined else tuple(getattr(tool.plugin, "input_ports", ())),
                         prepared_job_callback=prepared,
-                        defer_submission=bool(cfg.distribution.enabled and cfg.backend == "slurm"),
+                        defer_submission=True,
                     )
                 except JobPreparationError as error:
                     self._preparation_failed(record_path, record, error)

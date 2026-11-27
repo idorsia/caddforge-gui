@@ -151,6 +151,7 @@ export type Analysis = {
             id: string;
             smiles: string;
             charge: number;
+            label?: string;
         }>;
         edges: Array<{
             id: string;
@@ -158,6 +159,8 @@ export type Analysis = {
             target: string;
             kind: string;
             result_label?:string;result_status?:string;
+            quality?: string;
+            diagnostic_group?: string;
             scores: Record<string, unknown>;
         }>;
     };
