@@ -1,6 +1,6 @@
 # Exposing a tool to the scientific workbench
 
-This is the contract for new GUI tools in GUI 0.8.0 and core 0.25.0. It is
+This is the contract for new GUI tools in GUI 0.9.0 and core 0.26.1. It is
 implemented by the host and the descriptors, docking, MD and OpenFE extensions.
 Use the compatible component versions in the documentation version matrix.
 The host owns shared setup, execution, progress and result interactions.

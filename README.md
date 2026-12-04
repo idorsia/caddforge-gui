@@ -2,7 +2,7 @@
 
 Install this plugin with `python -m pip install caddforge-gui`. It depends directly
 on `caddforge-core`; Python imports and CLI commands still use `caddforge`.
-This release (0.8.0) requires `caddforge-core>=0.25.0`; GUI integrations use `caddforge-gui>=0.8.0`.
+GUI 0.9.0 requires `caddforge-core>=0.26.1` and displays tool setup warnings in the workbench.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
@@ -52,8 +52,8 @@ caddforge gui --host 0.0.0.0 --port 8000
 
 ## Scientific workbench
 
-GUI 0.8.0 provides the scientific workbench with core 0.25.0 and the compatible
-plugin versions in bundle 0.26.0. The approved design lives in `design/mockup`.
+GUI 0.9.0 provides the scientific workbench with core 0.26.1 and the compatible
+plugin versions in bundle 0.27.0. The approved design lives in `design/mockup`.
 
 - Overview, searchable/paged Jobs, Tools and Settings use a common light/dark shell.
 - Every exposed tool uses Inputs → Method → Compute → Review. Models supply actual
