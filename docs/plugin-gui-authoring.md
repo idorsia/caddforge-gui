@@ -83,6 +83,14 @@ Workflow preparation should call the shared
 preparation, so CLI and GUI jobs both use the real `YYYY-MM-DD/<job-id>` directory
 without first writing to an unrelated default directory.
 
+For a server environment issue users should see as soon as setup opens, set
+`GuiToolSpec.setup_warnings` to a no-argument provider returning a tuple of
+`GuiSetupWarning(title, message)` records. It runs when the host loads the setup
+descriptor. Keep the check cheap and independent of draft inputs. For example,
+read installed package metadata without importing the simulation engine. The
+host shows the warnings above the setup steps. Validation and execution still
+enforce their own requirements.
+
 The host owns `registry_path` and `run_directory`; imported values cannot redirect
 execution. Backend controls are shared across tools and use actual availability.
 GPU/memory requests remain scheduler options, for example `--gres=gpu:1` and

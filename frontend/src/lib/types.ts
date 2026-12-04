@@ -53,6 +53,7 @@ export type Port = {
 };
 export type ToolDescriptor = ToolCard & {
     orchestration_schema?: Schema;
+    setup_warnings?: { title: string; message: string }[];
     preparations?: PreparationSpec[];
     settings?: {config_field:string;title:string;managed_fields:string[]}[];
     schema: Schema;
