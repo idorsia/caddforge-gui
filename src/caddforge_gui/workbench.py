@@ -202,11 +202,13 @@ class Workbench:
             )
         from .preparations import descriptors as preparation_descriptors
         from caddforge.pipeline.spec import OrchestrationConfig
+        setup_warnings = getattr(descriptor, "setup_warnings", None)
         return {
             "orchestration_schema": OrchestrationConfig.model_json_schema(),
             "tool_id": descriptor.tool_id,
             "title": descriptor.title,
             "description": descriptor.description,
+            "setup_warnings": [asdict(warning) for warning in setup_warnings()] if setup_warnings else [],
             "category": descriptor.category or section,
             "icon": descriptor.icon,
             "contract_version": descriptor.contract_version,
@@ -454,7 +456,7 @@ class Workbench:
                         local_async=cfg.backend == "local",
                         input_ports=() if combined else tuple(getattr(tool.plugin, "input_ports", ())),
                         prepared_job_callback=prepared,
-                        defer_submission=bool(cfg.distribution.enabled and cfg.backend == "slurm"),
+                        defer_submission=True,
                     )
                 except JobPreparationError as error:
                     self._preparation_failed(record_path, record, error)
@@ -583,6 +585,7 @@ def create_workbench_router(workbench: Workbench, auth: Any) -> APIRouter:
                     not in {
                         "result_actions",
                         "settings",
+                        "setup_warnings",
                         "preparations",
                         "analysis_adapter",
                         "config_preparer",
