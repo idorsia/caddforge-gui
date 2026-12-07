@@ -102,8 +102,14 @@ export function SchemaField({ name, schema, root, value, onChange, required = fa
     const [choice, setChoice] = useState(-1);
     const selected = choice >= 0 ? concrete(choices[choice], root, value) : s;
     const renderInput = () => {
-        if (selected.enum)
-            return <select id={id} value={value === null ? '__null' : value === undefined ? '__default' : JSON.stringify(value)} onChange={e => onChange(e.target.value === '__default' ? undefined : e.target.value === '__null' ? null : JSON.parse(e.target.value))}>{<option value="__default">{required && !nullable ? 'Choose a value' : 'Use default / unset'}</option>}{nullable&&<option value="__null">Not set (null)</option>}{selected.enum.map((v, i) => <option key={i} value={JSON.stringify(v)}>{String(v)}</option>)}</select>;
+        if (selected.enum) {
+            const labels = resolved['x-enum-labels'] || selected['x-enum-labels'] || {};
+            return <select id={id} value={value === null ? '__null' : value === undefined ? '__default' : JSON.stringify(value)} onChange={e => onChange(e.target.value === '__default' ? undefined : e.target.value === '__null' ? null : JSON.parse(e.target.value))}>
+                <option value="__default">{labels.__default || (required && !nullable ? 'Choose a value' : 'Use default / unset')}</option>
+                {nullable && <option value="__null">{labels.__null || 'Not set (null)'}</option>}
+                {selected.enum.map((v, i) => <option key={i} value={JSON.stringify(v)}>{labels[String(v)] || String(v)}</option>)}
+            </select>;
+        }
         if (selected.type === 'boolean')
             return <select id={id} value={value === true ? 'true' : value === false ? 'false' : value === null ? 'null' : 'unset'} onChange={e => onChange(e.target.value === 'unset' ? undefined : e.target.value === 'null' ? null : e.target.value === 'true')}>{(!required || nullable) && <option value="unset">Use default / unset</option>}{nullable&&<option value="null">Not set (null)</option>}<option value="true">Enabled</option><option value="false">Disabled</option></select>;
         if (selected.type === 'object' && selected.properties)

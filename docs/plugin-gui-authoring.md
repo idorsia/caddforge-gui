@@ -225,6 +225,10 @@ source provenance and retain independent copies at submission so later source-jo
 deletion cannot break execution. Legacy outputs without verification remain manual
 inputs. Failed diagnostic views never offer successful-preparation reuse.
 
+A schema enum can supply an optional `x-enum-labels` dictionary from stored values
+to display labels. The UI preserves the stored values in configuration. Use
+`__default` and `__null` for custom labels on those choices.
+
 ## Specialized steps
 
 Use `GuiEditorSpec` only for interactions that cannot be represented by a configuration

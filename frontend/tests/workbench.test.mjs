@@ -110,6 +110,8 @@ test('schema controls render required enums, booleans and nested input selectors
  assert.match(render({schema:{type:'boolean'},value:false}),/<option value="false" selected="">Disabled/);
  assert.match(render({schema:{type:'integer'},value:0}),/value="0"/);
  assert.match(render({schema:{type:'string',enum:['one','two']},required:true}),/Choose a value/);
+ const choices=render({schema:{anyOf:[{type:'string',enum:['star']},{type:'null'}],'x-enum-labels':{star:'Star',__null:'Use planning preset'}},value:'star'});
+ assert.match(choices,/Use planning preset/); assert.match(choices,/selected="">Star<\/option>/);
  const html=render({name:'complexes',schema:{type:'array',items:{type:'object',properties:{protein_pdb:{type:'string',format:'path'}}}},value:[{protein_pdb:'/protein.pdb'}],ports:[{config_field:'complexes',runtime_selector:'complexes[].protein_pdb',kind:'protein_structure'}]});
  assert.match(html,/Server path/);assert.match(html,/Previous job/);assert.match(html,/protein.pdb/);
 });

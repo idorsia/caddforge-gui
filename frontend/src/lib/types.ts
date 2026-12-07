@@ -1,6 +1,7 @@
 /** Version 2 host-owned tool and analysis contracts. */
 export type ConfigData = Record<string, unknown>;
 export type Schema = {
+    "x-enum-labels"?: Record<string, string>;
     type?: string | string[];
     title?: string;
     description?: string;
