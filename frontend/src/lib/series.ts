@@ -2,7 +2,7 @@ import type {TimeSeries} from './types';
 
 /** Shared XY geometry; coordinates and segments have no tool-specific meaning. */
 export const SERIES_BOUNDS = {width: 760, height: 320, left: 100, right: 725, top: 35, bottom: 245};
-const COLORS = ['#49c6b2', '#ae93e8', '#efb75d'];
+export const SERIES_COLORS = ['#49c6b2', '#ae93e8', '#efb75d'];
 export type PlotPosition = {x: number; y: number};
 export type SeriesPoint = PlotPosition & {sample: TimeSeries['points'][number]; color: string};
 export type SeriesGeometry = {
@@ -13,7 +13,7 @@ export type SeriesGeometry = {
     multipleSegments: boolean;
 };
 
-export function seriesGeometry(samples: TimeSeries['points'], intervals?:TimeSeries['confidence_interval']): SeriesGeometry | null {
+export function seriesGeometry(samples: TimeSeries['points'], intervals?:TimeSeries['confidence_interval'], traces?: number[]): SeriesGeometry | null {
     const finite = samples.filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
     if (!finite.length) return null;
     const xs = finite.map(p => p[0]), ys = [...finite.map(p => p[1]), ...(intervals||[]).flatMap(p=>p||[]).filter(Number.isFinite)];
@@ -23,9 +23,9 @@ export function seriesGeometry(samples: TimeSeries['points'], intervals?:TimeSer
         : (v / 2 - min / 2) / (max / 2 - min / 2);
     const paths: SeriesGeometry['paths'] = [], points: SeriesPoint[] = [];
     let previousSegment: number | undefined;
-    for (const sample of finite) {
+    for (const [index, sample] of finite.entries()) {
         if (previousSegment !== sample[2]) {
-            paths.push({points: '', color: COLORS[paths.length % COLORS.length]});
+            paths.push({points: '', color: SERIES_COLORS[(traces?.[index] ?? paths.length) % SERIES_COLORS.length]});
             previousSegment = sample[2];
         }
         const path = paths[paths.length - 1];

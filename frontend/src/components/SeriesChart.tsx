@@ -1,7 +1,7 @@
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {downloadArtifact} from '../lib/api';
 import type {TimeSeries} from '../lib/types';
-import {clientToSeriesPosition, nearestSeriesPoint, SERIES_BOUNDS, seriesGeometry, seriesKeyboardIndex, seriesPointDetails, seriesTooltipPosition} from '../lib/series';
+import {clientToSeriesPosition, nearestSeriesPoint, SERIES_BOUNDS, SERIES_COLORS, seriesGeometry, seriesKeyboardIndex, seriesPointDetails, seriesTooltipPosition} from '../lib/series';
 import type {SeriesGeometry} from '../lib/series';
 import {Button, IconButton, Modal, Notice} from './WorkbenchUI';
 
@@ -35,14 +35,16 @@ type Inspection = {series: TimeSeries; geometry: SeriesGeometry; index: number; 
 
 /** Shared inspection for any XY series, in both card and expanded views. */
 export function SeriesPlot({series, onExpand}: {series: TimeSeries; onExpand?: () => void}) {
-    const geometry = useMemo(() => seriesGeometry(series.points,series.confidence_interval), [series.points,series.confidence_interval]);
+    const geometry = useMemo(() => seriesGeometry(series.points, series.confidence_interval, series.trace_by_point), [series.points,series.confidence_interval,series.trace_by_point]);
     const [inspection, inspect] = useState<Inspection | null>(null);
     const [placement, place] = useState<{inspection: Inspection; left: number; top: number} | null>(null);
     const host = useRef<HTMLDivElement>(null), svg = useRef<SVGSVGElement>(null), tooltip = useRef<HTMLDivElement>(null);
     const instructions = useId();
     const selection = inspection?.series === series && inspection.geometry === geometry ? inspection : null;
     const point = selection?.geometry.points[selection.index];
-    const details = point && geometry ? seriesPointDetails(series, point, geometry.multipleSegments) : [];
+    const details = point && geometry ? seriesPointDetails(series, point, !series.trace_names && geometry.multipleSegments) : [];
+    const trace = series.trace_by_point?.[selection?.index ?? -1];
+    if (trace != null && series.trace_names) details.unshift(series.trace_names[trace]);
     const title = seriesPlotTitle(series);
 
     useEffect(() => { inspect(null); }, [series, geometry]);
@@ -144,9 +146,44 @@ export function SeriesChart({series}: {series: TimeSeries}) {
 }
 
 /** A bounded group selector shared by all tools exposing numeric series. */
+function OverlaySeries({traces}: {traces:TimeSeries[]}) {
+    const [expanded,setExpanded] = useState(false), [error,setError] = useState('');
+    const combined = useMemo(() => {
+        const result: TimeSeries = {...traces[0], label:traces[0].overlay || traces[0].label,
+            points:[], confidence_interval:[], trace_names:traces.map(trace => trace.label), trace_by_point:[]};
+        let offset = 0;
+        traces.forEach((trace,index) => {
+            let last = offset;
+            trace.points.forEach(([x,y,segment],i) => {
+                result.points.push([x,y,segment + offset]);
+                result.confidence_interval!.push(trace.confidence_interval?.[i] ?? null);
+                result.trace_by_point!.push(index);
+                last = Math.max(last, segment + offset);
+            });
+            offset = last + 1;
+        });
+        return result;
+    }, [traces]);
+    const legend = <div className="series-overlay-legend">{traces.map((trace,i) =>
+        <button className="text-link" key={trace.label} onClick={() => {
+            setError('');
+            void downloadArtifact(trace.csv, `${trace.label}.csv`).catch(e=>setError(e.message));
+        }}><span style={{background:SERIES_COLORS[i%SERIES_COLORS.length]}}/> {trace.label} · CSV</button>)}</div>;
+    const plot = <>{legend}{error && <Notice tone="error">{error}</Notice>}<SeriesPlot series={combined} onExpand={expanded ? undefined : ()=>setExpanded(true)}/></>;
+    return <section className="panel series-chart"><div className="panel-head"><h3>{combined.label}</h3>
+        <Button kind="sm" onClick={()=>setExpanded(true)}>Expand plot</Button></div>
+        {plot}{expanded && <Modal title={combined.label} className="plot-modal" onClose={()=>setExpanded(false)} actions={<Button onClick={()=>setExpanded(false)}>Close</Button>}>{legend}<SeriesPlot series={combined}/></Modal>}
+    </section>;
+}
+
 export function SeriesResults({series}: {series: TimeSeries[]}) {
     const groups = [...new Set(series.map(item => item.group || 'Results'))];
     const [selected, select] = useState(groups[0]);
     const current = groups.includes(selected) ? selected : groups[0];
-    return <div style={{marginBottom: 20}}>{groups.length > 1 && <div className="panel-head"><h3>Analysis plots</h3><select aria-label="Plot group" value={current} onChange={e => select(e.target.value)}>{groups.map(group => <option key={group}>{group}</option>)}</select></div>}<div className="series-grid">{series.filter(item => (item.group || 'Results') === current).map((item, i) => <SeriesChart key={i} series={item}/>)}</div><p className="series-plot-note muted">Hover to inspect values; click a plot to enlarge it. Focus a plot and use Left/Right or Home/End to inspect samples. Plots show sampled data; download CSV for full data. Segments remain separate.</p></div>;
+    const visible = series.filter(item => (item.group || 'Results') === current);
+    const overlays = new Map<string,TimeSeries[]>();
+    for (const item of visible) if (item.overlay) {
+        overlays.set(item.overlay, [...(overlays.get(item.overlay) || []),item]);
+    }
+    return <div style={{marginBottom: 20}}>{groups.length > 1 && <div className="panel-head"><h3>Analysis plots</h3><select aria-label="Plot group" value={current} onChange={e => select(e.target.value)}>{groups.map(group => <option key={group}>{group}</option>)}</select></div>}<div className="series-grid">{[...overlays].map(([name,traces])=><OverlaySeries key={name} traces={traces}/>)}{visible.filter(item=>!item.overlay).map((item, i) => <SeriesChart key={i} series={item}/>)}</div><p className="series-plot-note muted">Hover to inspect values; click a plot to enlarge it. Focus a plot and use Left/Right or Home/End to inspect samples. Plots show sampled data; download CSV for full data. Segments remain separate.</p></div>;
 }

@@ -183,11 +183,35 @@ class AnalysisStore:
             artifact = encode_artifact_id(path.relative_to(root))
             return f"/api/v1/jobs/{job_id}/artifacts/{artifact}"
 
+        if base["network"]:
+            network = base["network"]
+            if len(network.get("nodes", [])) > 2000 or len(network.get("edges", [])) > 10000:
+                raise HTTPException(422, "Network preview is too large")
+            for node in network.get("nodes", []):
+                if node.get("depiction_path"):
+                    node["depiction_url"] = resource(node.pop("depiction_path"), max_bytes=512 * 1024)
+        downloads = source.get("downloads", [])
+        base["downloads"] = [
+            {"label": item["label"], "url": resource(item["path"]), "name": Path(item["path"]).name}
+            for item in downloads[:10] if Path(item["path"]).is_file()
+        ]
+        if comparison := source.get("comparison"):
+            points = comparison["points"]
+            if len(points) > 500 or any(
+                not isinstance(point.get("label"), str)
+                or any(not isinstance(point.get(key), (int, float)) or not math.isfinite(point[key])
+                       for key in ("x", "y"))
+                or (point.get("error") is not None and
+                    (not isinstance(point["error"], (float, int)) or not math.isfinite(point["error"]) or point["error"] < 0))
+                for point in points
+            ):
+                raise HTTPException(422, "Invalid or unbounded comparison preview")
+            base["comparison"] = {**comparison, "csv": resource(comparison["csv"])}
         entry = self.workbench.tools.get(f"{job.metadata.get('section', '')}/{job.tool_name}")
         if result is not None and entry:
             base["actions"] = [
                 {"id": action.id, "title": action.title, "target_tool_id": action.target_tool_id}
-                for action in entry[0].result_actions if job.status.value in action.source_statuses
+                for action in entry[0].result_actions if job.status.value in action.source_statuses and action.id not in source.get("disabled_actions", [])
             ]
         if result is not None and job.status == JobStatus.COMPLETED:
             from .preparations import result_actions

@@ -34,6 +34,7 @@ def matrix_tile(item: dict[str, Any], root: Path, row: int, column: int) -> dict
     return {
         "label": item.get("label", "Matrix"),
         "values": values,
+        "adjacent_states": item.get("adjacent_states") is True,
         "rows": [str(i) for i in range(row, row + height)],
         "columns": [str(i) for i in range(column, column + width)],
         "row_offset": row,

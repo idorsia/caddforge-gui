@@ -318,6 +318,15 @@ Adapter source dictionary:
 | `structures` | Up to ten `{path, label, format: "pdb", "mmcif", or "sdf"}` committed, job-owned structures; 32 MiB preview limit per file |
 | `network` | Bounded `{nodes: [{id, smiles, charge}], edges: [{id, source, target, kind, scores}]}` |
 
+A network can declare directed edges, per-edge numeric `uncertainty` in kcal/mol
+and an `edge_uncertainty` label. Worker-generated, job-owned PNG thumbnails can
+be supplied as node `depiction_path` resources. Missing uncertainty remains
+explicit. A result adapter can declare job-owned `downloads` with a path and
+label. An adapter can list action IDs under `disabled_actions` when their required artifacts are absent. Indexed views can include an experimental `comparison` with a label,
+a CSV, and up to 500 labelled numeric `{x, y, error, reference}` points. The
+host draws matching axes and an identity line. Producers record paired values,
+calibration flags and metrics on the worker.
+
 The host indexes CSV rows in SQLite and pages, searches, and sorts them on the server.
 Numeric columns must be declared numeric. Rows need stable unique `pose_id` values
 (for generic tables the host can provide ordinal row IDs). Molecular manifests use:
@@ -592,6 +601,8 @@ remain job-scoped and authenticated; the client validates decoded frame/atom cou
 Raw full trajectories must never be loaded automatically in the browser. Reuse the
 shared viewer loader, theme, resize handling, serialized updates and disposal.
 
+Series in the same view and group can share an `overlay` label for a common axis, with independent gaps, bands and CSVs.
+
 Series may declare a `group` label (for example a replica ID); the host displays one
 group at a time. Producers budget plotted points across sources as well as per series.
 Series use finite numeric `[x, y, segment]` triples, explicit axis labels/units, at most
@@ -617,6 +628,9 @@ measurement selections; nonprotein systems require explicit scientific selection
 
 
 ## Recorded matrix diagnostics
+
+Set `adjacent_states: true` on an ordered λ-state matrix to outline the two neighboring diagonals using global row and column offsets.
+
 
 Workers may publish `matrices` in an indexed result payload: at most four records
 per selected view with `label`, `path`, `rows`, `columns` and `csv`. The binary is

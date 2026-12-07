@@ -117,11 +117,13 @@ export type ResultRow = Record<string, unknown> & {
     };
     scene_error?: string;
 };
-export type TimeSeries = {group?: string; label: string; x_label: string; x_unit: string; y_label: string; y_unit: string; points: [number, number, number][]; confidence_interval?: ([number,number] | null)[]; csv: string};
+export type TimeSeries = {group?: string; overlay?: string; trace_names?: string[]; trace_by_point?: number[]; label: string; x_label: string; x_unit: string; y_label: string; y_unit: string; points: [number, number, number][]; confidence_interval?: ([number,number] | null)[]; csv: string};
 export type TrajectoryPreview = {label: string; topology: string; coordinates: string; atom_count: number; coordinate_bytes: number; frames: {source_frame: number; time_ns: number; segment: number}[]};
-export type MatrixPreview = {label:string;rows:string[];columns:string[];values:(number|null)[][];csv:string;row_offset?:number;column_offset?:number;total_rows?:number;total_columns?:number};
+export type MatrixPreview = {label:string;rows:string[];columns:string[];values:(number|null)[][];csv:string;row_offset?:number;column_offset?:number;total_rows?:number;total_columns?:number;adjacent_states?:boolean};
 export type Analysis = {
     matrices?: MatrixPreview[];
+    downloads?: {label:string; url:string; name:string}[];
+    comparison?: {label:string; csv:string; points:{label:string; x:number; y:number; error:number|null; reference:boolean}[]};
     structures?: {url:string;format:string;name:string;label:string}[];
     primary_job_id?: string;
     diagnostic_only?: boolean;
@@ -148,10 +150,15 @@ export type Analysis = {
     limit: number;
     offset: number;
     network?: {
+        directed?: boolean;
+        edge_uncertainty?: string;
         nodes: Array<{
             id: string;
             smiles: string;
             charge: number;
+            depiction_url?: string;
+            experimental_dg?: number | null;
+            reference?: boolean;
             label?: string;
         }>;
         edges: Array<{
@@ -159,6 +166,7 @@ export type Analysis = {
             source: string;
             target: string;
             kind: string;
+            uncertainty?:number | null;
             result_label?:string;result_status?:string;
             quality?: string;
             diagnostic_group?: string;

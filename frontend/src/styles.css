@@ -173,3 +173,34 @@ svg{vertical-align:middle} .icon{width:17px;height:17px;flex-shrink:0;stroke-wid
 
 /* Secondary metadata stays out of the main setup controls. */
 .setting-info{margin-top:6px;color:var(--muted);font-size:10px}.setting-info>summary{cursor:pointer}.setting-info code{display:block;overflow-wrap:anywhere;margin-top:6px}
+
+/* Network proposal comparison and recorded diagnostics */
+.network-editor [hidden]{display:none!important}
+.rbfe-proposals{display:grid;gap:12px;min-width:0}
+.rbfe-proposals:empty{display:none}
+.rbfe-proposal-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:9px}
+.rbfe-proposal-cards .rbfe-proposal-card{display:grid;align-content:start;justify-items:start;text-align:left;gap:5px}
+.rbfe-proposal-card[aria-pressed=true]{border-color:var(--accent);background:var(--panel-soft)}
+.rbfe-proposal-card small,.rbfe-proposal-detail small{display:block;color:var(--muted)}
+.rbfe-proposal-detail{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(200px,1fr);gap:14px;padding:14px;border:1px solid var(--line);border-radius:9px}
+.rbfe-proposal-detail svg{width:100%;background:var(--soft);border-radius:6px}
+.rbfe-proposal-detail>div{display:grid;align-content:start;justify-items:start;gap:8px}
+.rbfe-proposal-detail ul{padding-left:20px;margin:0}
+.rbfe-proposals label,.rbfe-network-work-area aside label{display:grid;gap:4px}
+.rbfe-reference-card{outline:2px solid var(--accent);outline-offset:2px}
+.network-results:fullscreen{background:var(--panel);overflow:auto}
+.network-results:fullscreen .network-result-canvas,.plot-modal .network-result-canvas{height:min(73dvh,950px)}
+.network-legend,.series-overlay-legend,.result-downloads{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px}
+.network-uncertainty-scale{width:68px;height:6px;border-radius:5px;background:linear-gradient(90deg,hsl(155 62% 39%),hsl(12 62% 39%))}
+.network-unknown-spread{width:19px;border-top:2px dashed var(--muted);margin-left:5px}
+.network-edge-result{font-size:10px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:3px;pointer-events:none}
+.series-overlay-legend button span{display:inline-block;width:.7em;height:.7em;border-radius:50%}
+.comparison-result{margin-bottom:18px}
+.comparison-plot{display:grid;justify-items:center;padding:10px 14px 14px}
+.comparison-plot svg{width:min(100%,560px);height:auto}
+.comparison-plot .comparison-point{cursor:pointer}
+@media(max-width:600px){.rbfe-proposal-detail{grid-template-columns:1fr}.rbfe-proposal-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.rbfe-bin-coverage{display:grid;gap:4px;width:min(100%,320px)}
+.rbfe-bin-coverage>div{display:grid;grid-template-columns:3.4em minmax(54px,1fr) 4em;align-items:center;gap:8px;font-size:.9em}
+.rbfe-bin-coverage meter{width:100%;height:.75em;accent-color:var(--accent)}
