@@ -204,3 +204,5 @@ svg{vertical-align:middle} .icon{width:17px;height:17px;flex-shrink:0;stroke-wid
 .rbfe-bin-coverage{display:grid;gap:4px;width:min(100%,320px)}
 .rbfe-bin-coverage>div{display:grid;grid-template-columns:3.4em minmax(54px,1fr) 4em;align-items:center;gap:8px;font-size:.9em}
 .rbfe-bin-coverage meter{width:100%;height:.75em;accent-color:var(--accent)}
+
+.rbfe-network-layout.rbfe-read-only-layout,.rbfe-proposal-detail.rbfe-proposal-detail-inline{grid-template-columns:minmax(0,1fr)}

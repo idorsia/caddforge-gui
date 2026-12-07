@@ -242,7 +242,6 @@ GuiEditorSpec("network", "Network", "workbench_network.js",
 export function mount(host, context) {
   // context.config: current draft
   // context.onChange(patch): update and persist draft fields
-  // context.reviewDraft(patch?): update the draft and open the standard Review step
   // context.apiGet / apiPost: base-path-aware, authenticated services
   // context.errors: model validation errors
   // context.signal: aborted when this editor unmounts
