@@ -206,3 +206,7 @@ svg{vertical-align:middle} .icon{width:17px;height:17px;flex-shrink:0;stroke-wid
 .rbfe-bin-coverage meter{width:100%;height:.75em;accent-color:var(--accent)}
 
 .rbfe-network-layout.rbfe-read-only-layout,.rbfe-proposal-detail.rbfe-proposal-detail-inline{grid-template-columns:minmax(0,1fr)}
+
+.rbfe-link.weak-mapping .rbfe-link-line{stroke:var(--warning,#dba660)}
+.rbfe-link.weak-mapping.unreviewed-mapping .rbfe-link-line{stroke-dasharray:6 4}
+.rbfe-comparison-explanation{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap}
