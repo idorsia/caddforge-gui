@@ -4,7 +4,10 @@ import {Notice} from './WorkbenchUI';
 
 type Choice = NonNullable<ToolDescriptor['input_choices']>[number];
 export function selectedInputAlternative(choice: Choice, config: ConfigData): number {
-    const present = choice.alternatives.map((a, i) => config[a.fields[0]] ? i : -1).filter(i => i >= 0);
+    const present = choice.alternatives.flatMap((alternative, index) => {
+        const value = config[alternative.fields[0]];
+        return (Array.isArray(value) ? value.length > 0 : Boolean(value)) ? [index] : [];
+    });
     if (present.length > 1) return -1;
     const saved = (config.__gui_input_choices as Record<string, {selected:number}> | undefined)?.[choice.id];
     return present[0] ?? saved?.selected ?? 0;
@@ -25,7 +28,7 @@ export function InputAlternatives({choice, config, onChange, renderFields}: {
     choice: Choice; config: ConfigData; onChange:(patch:ConfigData)=>void; renderFields:(keys:string[])=>React.ReactNode;
 }) {
     const selected = selectedInputAlternative(choice, config);
-    return <section className="field full"><h3>{choice.title}</h3>
+    return <section className="field full input-alternative"><h3>{choice.title}</h3>
         <div className="backend-cards" role="group" aria-label={choice.title}>
             {choice.alternatives.map((alternative,i) => <button key={alternative.title} type="button" className={`backend-card ${selected === i ? 'active' : ''}`} aria-pressed={selected === i} onClick={()=>onChange(chooseInputAlternative(choice,config,i))}>{alternative.title}</button>)}
         </div>

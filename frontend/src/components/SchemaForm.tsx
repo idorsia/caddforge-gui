@@ -63,33 +63,115 @@ export function PathInput({ value, onChange, label, kind = 'file', multiple = fa
     multiple?: boolean;
     onBusy?: (busy: boolean) => void;
 }) {
-    const [mode, setMode] = useState('path'), [busy, setBusy] = useState(false), [error, setError] = useState('');
+    const [mode, setMode] = useState('path');
+    const [busy, setBusy] = useState(false);
+    const [dragging, setDragging] = useState(false);
+    const [error, setError] = useState('');
+    const paths = Array.isArray(value) ? value.map(String) : value ? [String(value)] : [];
+    const canonicalPaths = paths.join('\n');
+    const [serverPaths, setServerPaths] = useState(canonicalPaths);
     const controller = React.useRef<AbortController | null>(null);
+    const fileInput = React.useRef<HTMLInputElement>(null);
     useEffect(() => () => controller.current?.abort(), []);
-    const upload = async (files: FileList | File[]) => { if (!files.length)
-        return; controller.current?.abort(); controller.current = new AbortController(); setBusy(true); onBusy?.(true); setError(''); try {
-        const paths = [];
-        for (const file of Array.from(files)) {
-            const form = new FormData();
-            form.append('file', file);
-            const result = await apiPost<{
-                path: string;
-            }>('/api/v1/gui/uploads', { body: form, signal: controller.current.signal });
-            paths.push(result.path);
+    useEffect(() => {
+        setServerPaths(text => splitPaths(text).join('\n') === canonicalPaths ? text : canonicalPaths);
+    }, [canonicalPaths]);
+
+    const updatePaths = (added: string[]) => {
+        onChange(multiple ? [...new Set([...paths, ...added])] : added[0]);
+    };
+    const upload = async (files: FileList) => {
+        if (!files.length || controller.current) return;
+        if (!multiple && files.length > 1) {
+            setError('Choose one file for this input.');
+            return;
         }
-        onChange(multiple ? paths : paths[0]);
-    }
-    catch (e) {
-        if (!controller.current?.signal.aborted)
-            setError((e as Error).message);
-    }
-    finally {
-        setBusy(false);
-        onBusy?.(false);
-    } };
-    return <div className="path-input"><div className="input-tabs" role="group" aria-label={`${label} source`}>{[['path', 'Server path'], ['upload', 'Upload'], ['artifact', 'Previous job']].map(([v, l]) => <button type="button" key={v} className={mode === v ? 'active' : ''} onClick={() => setMode(v)}>{l}</button>)}</div>{mode === 'path' ? multiple ? <textarea aria-label={`${label} server paths`} rows={3} value={Array.isArray(value) ? value.join('\n') : String(value ?? '')} onChange={e => onChange(e.target.value.split('\n').map(v => v.trim()).filter(Boolean))} placeholder="One server path per line"/> : <input aria-label={`${label} server path`} value={String(value ?? '')} onChange={e => onChange(e.target.value || undefined)} placeholder="/path/on/server/…"/> : mode === 'artifact' ? <ArtifactInput kind={kind} onChange={v => onChange(multiple ? [...new Set([...(Array.isArray(value)?value:[]),...(Array.isArray(v)?v:[v])])] : v)}/> : <label className="upload-box" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void upload(e.dataTransfer.files); }}><Icon name="upload"/><strong>{busy ? 'Uploading and retaining your file…' : 'Drop a file or browse'}</strong><p>Files are staged on the GUI server.</p><input type="file" aria-label={`Upload ${label}`} multiple={multiple} disabled={busy} onChange={e => { if (e.target.files)
-        void upload(e.target.files); }}/></label>}{value !== null && value !== undefined && String(value) && <div className="selected-file"><span className="file-icon"><Icon name="file"/></span><div style={{ minWidth: 0 }}><strong>{Array.isArray(value) ? `${value.length} selected paths` : String(value).split(/[\\/]/).pop()}</strong><small className="artifact-path">{Array.isArray(value) ? value.join('\n') : String(value)}</small></div></div>}{error && <Notice tone="error">{error}</Notice>}</div>;
+        const operation = new AbortController();
+        controller.current = operation;
+        setBusy(true);
+        onBusy?.(true);
+        setError('');
+        try {
+            const uploaded: string[] = [];
+            for (const file of Array.from(files)) {
+                const form = new FormData();
+                form.append('file', file);
+                const result = await apiPost<{path: string}>('/api/v1/gui/uploads', {
+                    body: form, signal: operation.signal,
+                });
+                uploaded.push(result.path);
+            }
+            if (!operation.signal.aborted) updatePaths(uploaded);
+        } catch (e) {
+            if (!operation.signal.aborted) setError((e as Error).message);
+        } finally {
+            controller.current = null;
+            if (!operation.signal.aborted) setBusy(false);
+            onBusy?.(false);
+        }
+    };
+
+    return <div className="path-input">
+        <div className="input-tabs" role="group" aria-label={`${label} source`}>
+            {[['path', 'Server path'], ['upload', 'Upload'], ['artifact', 'Previous job']].map(([id, title]) =>
+                <button type="button" key={id} className={mode === id ? 'active' : ''}
+                    aria-pressed={mode === id} disabled={busy} onClick={() => {setMode(id); setError('');}}>
+                    {title}
+                </button>)}
+        </div>
+        {mode === 'path' && (multiple
+            ? <textarea aria-label={`${label} server paths`} rows={2} value={serverPaths}
+                onChange={event => {
+                    setServerPaths(event.target.value);
+                    onChange(splitPaths(event.target.value));
+                }} placeholder="One server path per line"/>
+            : <input aria-label={`${label} server path`} value={String(value ?? '')}
+                onChange={event => onChange(event.target.value || undefined)} placeholder="/path/on/server/…"/>)}
+        {mode === 'artifact' && <ArtifactInput kind={kind} onChange={path => updatePaths([String(path)])}/>}
+        {mode === 'upload' && <div className={`upload-box ${dragging ? 'dragging' : ''}`}
+            onDragOver={event => {event.preventDefault(); if (!busy) setDragging(true);}}
+            onDragLeave={event => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+            }}
+            onDrop={event => {
+                event.preventDefault();
+                setDragging(false);
+                void upload(event.dataTransfer.files);
+            }}>
+            <span className="upload-icon"><Icon name="upload"/></span>
+            <div className="upload-copy">
+                <strong role="status">{busy ? 'Uploading…' : multiple ? 'Drop files here' : 'Drop a file here'}</strong>
+            </div>
+            <Button kind="sm" disabled={busy} aria-label={`${multiple ? 'Browse for files' : 'Browse for a file'} for ${label}`}
+                onClick={() => fileInput.current?.click()}>
+                {paths.length ? multiple ? 'Add files' : 'Replace file' : multiple ? 'Browse files' : 'Browse'}
+            </Button>
+            <input hidden ref={fileInput} type="file" aria-label={`Upload ${label}`} multiple={multiple}
+                disabled={busy} onChange={event => {
+                    if (event.target.files) void upload(event.target.files);
+                    event.target.value = '';
+                }}/>
+        </div>}
+        {!!paths.length && mode !== 'path' && <ul className="selected-files" aria-label={`Selected files for ${label}`}>
+            {paths.map((path, index) => <li className="selected-file" key={`${index}-${path}`}>
+                <span className="file-icon"><Icon name="file"/></span>
+                <div><strong>{pathBasename(path)}</strong><small className="artifact-path">{path}</small></div>
+                <Button kind="sm quiet" icon="close" disabled={busy} aria-label={`Remove ${pathBasename(path)}`}
+                    onClick={() => onChange(multiple ? paths.filter((_, item) => item !== index) : undefined)}/>
+            </li>)}
+        </ul>}
+        {error && <Notice tone="error">{error}</Notice>}
+    </div>;
 }
+
+function splitPaths(input: string): string[] {
+    return input.split('\n').map(path => path.trim()).filter(Boolean);
+}
+
+export function pathBasename(path: string): string {
+    return path.split(/[\\/]/).pop() || path;
+}
+
 export function SchemaField({ name, schema, root, value, onChange, required = false, path = [name], errors = [], port: declaredPort, ports = [], onBusy }: Props) {
     const selector = path.filter(p => typeof p === 'string').join('.');
     const port = declaredPort || ports.find(p => (p.runtime_selector || p.config_field).replace(/\[\]/g, '') === selector);
@@ -102,8 +184,14 @@ export function SchemaField({ name, schema, root, value, onChange, required = fa
     const [choice, setChoice] = useState(-1);
     const selected = choice >= 0 ? concrete(choices[choice], root, value) : s;
     const renderInput = () => {
-        if (selected.enum)
-            return <select id={id} value={value === null ? '__null' : value === undefined ? '__default' : JSON.stringify(value)} onChange={e => onChange(e.target.value === '__default' ? undefined : e.target.value === '__null' ? null : JSON.parse(e.target.value))}>{<option value="__default">{required && !nullable ? 'Choose a value' : 'Use default / unset'}</option>}{nullable&&<option value="__null">Not set (null)</option>}{selected.enum.map((v, i) => <option key={i} value={JSON.stringify(v)}>{String(v)}</option>)}</select>;
+        if (selected.enum) {
+            const labels = resolved['x-enum-labels'] || selected['x-enum-labels'] || {};
+            return <select id={id} value={value === null ? '__null' : value === undefined ? '__default' : JSON.stringify(value)} onChange={e => onChange(e.target.value === '__default' ? undefined : e.target.value === '__null' ? null : JSON.parse(e.target.value))}>
+                <option value="__default">{labels.__default || (required && !nullable ? 'Choose a value' : 'Use default / unset')}</option>
+                {nullable && <option value="__null">{labels.__null || 'Not set (null)'}</option>}
+                {selected.enum.map((v, i) => <option key={i} value={JSON.stringify(v)}>{labels[String(v)] || String(v)}</option>)}
+            </select>;
+        }
         if (selected.type === 'boolean')
             return <select id={id} value={value === true ? 'true' : value === false ? 'false' : value === null ? 'null' : 'unset'} onChange={e => onChange(e.target.value === 'unset' ? undefined : e.target.value === 'null' ? null : e.target.value === 'true')}>{(!required || nullable) && <option value="unset">Use default / unset</option>}{nullable&&<option value="null">Not set (null)</option>}<option value="true">Enabled</option><option value="false">Disabled</option></select>;
         if (selected.type === 'object' && selected.properties)

@@ -89,6 +89,12 @@ def selected_view(
 
     if payload.get("table_path"):
         payload["table_path"] = resource(payload["table_path"])
+    if payload.get("comparison"):
+        payload["comparison"]["csv"] = resource(payload["comparison"]["csv"])
+    if payload.get("network"):
+        for node in payload["network"].get("nodes", []):
+            if node.get("depiction_path"):
+                node["depiction_path"] = resource(node["depiction_path"])
     for series in payload.get("series", []):
         series["csv"] = resource(series["csv"])
     for image in payload.get("images", []):

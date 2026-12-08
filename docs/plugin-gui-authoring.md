@@ -225,6 +225,10 @@ source provenance and retain independent copies at submission so later source-jo
 deletion cannot break execution. Legacy outputs without verification remain manual
 inputs. Failed diagnostic views never offer successful-preparation reuse.
 
+A schema enum can supply an optional `x-enum-labels` dictionary from stored values
+to display labels. The UI preserves the stored values in configuration. Use
+`__default` and `__null` for custom labels on those choices.
+
 ## Specialized steps
 
 Use `GuiEditorSpec` only for interactions that cannot be represented by a configuration
@@ -247,7 +251,8 @@ export function mount(host, context) {
   // context.signal: aborted when this editor unmounts
   // context.ui: shared plugin_uikit.js primitives
   // context.setBusy(boolean): balance each asynchronous operation
-  // context.setDirty(boolean): reviewed editor changes require saving
+  // context.setDirty(boolean, patch?): commit reviewed draft fields and dirty state together
+  // context.goToInputs(): return to source selection
   return {
     update(nextContext) { context = nextContext; },
     dispose() { /* abort work, release listeners and owned resources */ },
@@ -264,6 +269,11 @@ pan/zoom or table selection into scientific config fields.
 Editor contexts also supply `draftId`, a stable browser draft identity. Namespace
 editor draft storage by this ID so importing or cloning another configuration cannot
 restore an unrelated unsaved network.
+
+Setup editors that need a graph can import the shared `../../assets/network-canvas.js`
+browser module and pass `buildNetworkCanvas` a normalized graph and optional editing
+callbacks. The shared canvas also serves Results and owns its camera, selection and
+full-screen behavior. Tools supply depictions and scientific mutations.
 
 Scientific planning, atom mapping, edge scoring and input preparation stay in the
 plugin. RBFE reuses its existing planner and network serialization; the saved reviewed
@@ -317,6 +327,16 @@ Adapter source dictionary:
 | `images` | `{path, label}` records for existing PNG/JPEG/WebP artifacts |
 | `structures` | Up to ten `{path, label, format: "pdb", "mmcif", or "sdf"}` committed, job-owned structures; 32 MiB preview limit per file |
 | `network` | Bounded `{nodes: [{id, smiles, charge}], edges: [{id, source, target, kind, scores}]}` |
+
+A network can supply saved node positions as optional `layout_x` and `layout_y`
+values. It can declare directed edges, per-edge numeric `uncertainty` in kcal/mol
+and an `edge_uncertainty` label. Worker-generated, job-owned PNG thumbnails can
+be supplied as node `depiction_path` resources. Missing uncertainty remains
+explicit. A result adapter can declare job-owned `downloads` with a path and
+label. An adapter can list action IDs under `disabled_actions` when their required artifacts are absent. Indexed views can include an experimental `comparison` with a label,
+a CSV, and up to 500 labelled numeric `{x, y, error, reference}` points. The
+host draws matching axes and an identity line. Producers record paired values,
+calibration flags and metrics on the worker.
 
 The host indexes CSV rows in SQLite and pages, searches, and sorts them on the server.
 Numeric columns must be declared numeric. Rows need stable unique `pose_id` values
@@ -592,6 +612,8 @@ remain job-scoped and authenticated; the client validates decoded frame/atom cou
 Raw full trajectories must never be loaded automatically in the browser. Reuse the
 shared viewer loader, theme, resize handling, serialized updates and disposal.
 
+Series in the same view and group can share an `overlay` label for a common axis, with independent gaps, bands and CSVs.
+
 Series may declare a `group` label (for example a replica ID); the host displays one
 group at a time. Producers budget plotted points across sources as well as per series.
 Series use finite numeric `[x, y, segment]` triples, explicit axis labels/units, at most
@@ -617,6 +639,9 @@ measurement selections; nonprotein systems require explicit scientific selection
 
 
 ## Recorded matrix diagnostics
+
+Set `adjacent_states: true` on an ordered λ-state matrix to outline the two neighboring diagonals using global row and column offsets.
+
 
 Workers may publish `matrices` in an indexed result payload: at most four records
 per selected view with `label`, `path`, `rows`, `columns` and `csv`. The binary is
