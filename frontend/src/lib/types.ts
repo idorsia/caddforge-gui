@@ -158,6 +158,8 @@ export type Analysis = {
             smiles: string;
             charge: number;
             depiction_url?: string;
+            layout_x?: number | null;
+            layout_y?: number | null;
             experimental_dg?: number | null;
             reference?: boolean;
             label?: string;

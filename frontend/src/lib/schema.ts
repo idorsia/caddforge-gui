@@ -71,5 +71,5 @@ export function configYaml(value: unknown, indent = 0): string {
 
 /** Conditions affect presentation only; do not mutate or discard draft values. */
 export function fieldGroupVisible(group: {show_when?: Record<string, unknown>}, config: Record<string, unknown>): boolean {
-    return Object.entries(group.show_when || {}).every(([key, value]) => config[key] === value);
+    return Object.entries(group.show_when || {}).every(([key, value]) => (config[key] ?? null) === value);
 }

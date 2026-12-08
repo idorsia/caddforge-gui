@@ -251,7 +251,8 @@ export function mount(host, context) {
   // context.signal: aborted when this editor unmounts
   // context.ui: shared plugin_uikit.js primitives
   // context.setBusy(boolean): balance each asynchronous operation
-  // context.setDirty(boolean): reviewed editor changes require saving
+  // context.setDirty(boolean, patch?): commit reviewed draft fields and dirty state together
+  // context.goToInputs(): return to source selection
   return {
     update(nextContext) { context = nextContext; },
     dispose() { /* abort work, release listeners and owned resources */ },
@@ -268,6 +269,11 @@ pan/zoom or table selection into scientific config fields.
 Editor contexts also supply `draftId`, a stable browser draft identity. Namespace
 editor draft storage by this ID so importing or cloning another configuration cannot
 restore an unrelated unsaved network.
+
+Setup editors that need a graph can import the shared `../../assets/network-canvas.js`
+browser module and pass `buildNetworkCanvas` a normalized graph and optional editing
+callbacks. The shared canvas also serves Results and owns its camera, selection and
+full-screen behavior. Tools supply depictions and scientific mutations.
 
 Scientific planning, atom mapping, edge scoring and input preparation stay in the
 plugin. RBFE reuses its existing planner and network serialization; the saved reviewed
@@ -322,7 +328,8 @@ Adapter source dictionary:
 | `structures` | Up to ten `{path, label, format: "pdb", "mmcif", or "sdf"}` committed, job-owned structures; 32 MiB preview limit per file |
 | `network` | Bounded `{nodes: [{id, smiles, charge}], edges: [{id, source, target, kind, scores}]}` |
 
-A network can declare directed edges, per-edge numeric `uncertainty` in kcal/mol
+A network can supply saved node positions as optional `layout_x` and `layout_y`
+values. It can declare directed edges, per-edge numeric `uncertainty` in kcal/mol
 and an `edge_uncertainty` label. Worker-generated, job-owned PNG thumbnails can
 be supplied as node `depiction_path` resources. Missing uncertainty remains
 explicit. A result adapter can declare job-owned `downloads` with a path and
