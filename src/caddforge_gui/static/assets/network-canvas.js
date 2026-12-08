@@ -544,8 +544,7 @@ export const buildNetworkCanvas = (options = {}) => {
       details.style.border = "1px solid var(--border, #e2e8f0)";
       details.style.borderRadius = "0.45rem";
       details.style.padding = "0.5rem";
-      details.style.background =
-        compound.status === "unconnected" ? "#fff7ed" : "var(--panel-soft, #f8fafc)";
+      details.className = compound.status === "unconnected" ? "network-extension-warning" : "network-extension-entry";
       const title = document.createElement("summary");
       title.style.cursor = "pointer";
       title.style.fontWeight = "700";
@@ -604,28 +603,20 @@ export const buildNetworkCanvas = (options = {}) => {
         selectionBody.appendChild(textNode("div", "No selection."));
         return;
       }
-      selectionBody.appendChild(textNode("strong", `Edge: ${edge.source_id} → ${edge.target_id}`));
-      selectionBody.appendChild(textNode("div", `Type: ${edge.edge_kind}`));
+      const names = new Map(state.network.nodes.map(node => [node.ligand_id, node.display_name]));
+      selectionBody.appendChild(textNode("h4", `${names.get(edge.source_id) || edge.source_id} → ${names.get(edge.target_id) || edge.target_id}`));
+      const values = document.createElement("dl");
+      values.className = "definition-list";
+      const add = (label, value) => values.append(textNode("dt", label), textNode("dd", String(value)));
+      add("Transformation", edge.edge_kind);
       if (edge.result) {
-        const result = document.createElement("div");
-        result.style.display = "grid";
-        result.style.gap = "0.2rem";
-        result.appendChild(textNode("strong", "Result"));
-        if (edge.result.label) {
-          result.appendChild(textNode("div", edge.result.label));
-        }
-        if (edge.result.status) {
-          result.appendChild(textNode("div", `status: ${edge.result.status}`));
-        }
-        selectionBody.appendChild(result);
+        if (edge.result.label) add("Free energy", edge.result.label);
+        if (edge.result.status) add("Calculation", edge.result.status);
       }
-      const scores = document.createElement("div");
-      scores.style.display = "grid";
-      scores.style.gap = "0.2rem";
-      Object.entries(edge.scores || {}).forEach(([key, value]) => {
-        scores.appendChild(textNode("div", `${key}: ${value}`));
-      });
-      selectionBody.appendChild(scores);
+      for (const [key, value] of Object.entries(edge.scores || {})) {
+        add(key.replaceAll("_", " "), value);
+      }
+      selectionBody.appendChild(values);
       return;
     }
     if (state.selectedNodeIds.length) {
@@ -1201,6 +1192,7 @@ export const buildNetworkCanvas = (options = {}) => {
     viewport.style.removeProperty("height");
     viewport.style.touchAction = "none";
     detailsGrid.className = "rbfe-network-details"; detailsGrid.style.display = "block";
+    if (!options.inspect) detailsGrid.classList.add("network-details-default");
     const layout = document.createElement("div"); layout.className = "rbfe-network-layout";
     if (options.inspect) detailsGrid.replaceChildren(options.inspect);
     if (options.readOnly) {

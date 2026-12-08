@@ -239,3 +239,8 @@ svg{vertical-align:middle} .icon{width:17px;height:17px;flex-shrink:0;stroke-wid
 .network-results-work-area{padding:12px 16px 16px}
 .network-results.rbfe-workspace-expanded .network-results-work-area{padding:0}
 .network-result-inspector .definition-list{margin:8px 0 12px}
+.network-details-default{--card:var(--panel)}
+.network-details-default :is(h3,h4,.definition-list){color:var(--ink)}
+.network-details-default .definition-list{margin:0}
+.network-extension-entry{background:var(--panel-soft,#f8fafc)}
+.network-extension-warning{background:var(--amber-bg,#fff7ed)}
