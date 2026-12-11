@@ -244,3 +244,10 @@ svg{vertical-align:middle} .icon{width:17px;height:17px;flex-shrink:0;stroke-wid
 .network-details-default .definition-list{margin:0}
 .network-extension-entry{background:var(--panel-soft,#f8fafc)}
 .network-extension-warning{background:var(--amber-bg,#fff7ed)}
+
+.schema-field-help {margin:-4px 0 6px}
+.schema-field-help button {color:var(--accent);background:transparent;border:0;padding:0 4px;min-height:24px;min-width:24px;cursor:pointer}
+.schema-field-help small {margin:2px 0 7px}
+.schema-field-help [hidden] {display:none}
+.field .schema-checkbox {align-items:flex-start;font-size:12px;margin-bottom:4px}
+.field .schema-checkbox input {width:auto;margin:2px 0 0}

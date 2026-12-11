@@ -1,5 +1,6 @@
 import React from 'react';
-import type {ConfigData, ToolDescriptor} from '../lib/types';
+import type {ConfigData, FieldError, Schema, ToolDescriptor} from '../lib/types';
+import {AdvancedFields} from './SchemaForm';
 import {Notice} from './WorkbenchUI';
 
 type Choice = NonNullable<ToolDescriptor['input_choices']>[number];
@@ -24,17 +25,23 @@ export function chooseInputAlternative(choice: Choice, config: ConfigData, index
     state[choice.id] = {selected:index, values};
     return {...patch, ...values[String(index)], __gui_input_choices:state};
 }
-export function InputAlternatives({choice, config, onChange, renderFields}: {
+export function InputAlternatives({choice, config, onChange, renderFields, properties, errors = []}: {
     choice: Choice; config: ConfigData; onChange:(patch:ConfigData)=>void; renderFields:(keys:string[])=>React.ReactNode;
+    properties?: Record<string, Schema>;
+    errors?: FieldError[];
 }) {
     const selected = selectedInputAlternative(choice, config);
+    const fields = choice.alternatives[selected]?.fields || [];
+    const advanced = fields.filter(key => properties?.[key]?.['x-advanced']);
     return <section className="field full input-alternative"><h3>{choice.title}</h3>
         <div className="backend-cards" role="group" aria-label={choice.title}>
             {choice.alternatives.map((alternative,i) => <button key={alternative.title} type="button" className={`backend-card ${selected === i ? 'active' : ''}`} aria-pressed={selected === i} onClick={()=>onChange(chooseInputAlternative(choice,config,i))}>{alternative.title}</button>)}
         </div>
         {selected < 0 ? <Notice tone="error">Conflicting input alternatives were imported. Explicitly select the intended system before continuing.</Notice> : <>
             {choice.alternatives[selected].description && <p className="muted">{choice.alternatives[selected].description}</p>}
-            <div className="fields">{renderFields(choice.alternatives[selected].fields)}</div>
+            <div className="fields">{renderFields(fields.filter(key => !advanced.includes(key)))}
+                {advanced.length > 0 && <AdvancedFields label="Advanced options" hasError={errors.some(error => advanced.includes(String(error.loc[0])))}>{renderFields(advanced)}</AdvancedFields>}
+            </div>
         </>}
     </section>;
 }

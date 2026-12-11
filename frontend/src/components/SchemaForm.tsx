@@ -172,6 +172,23 @@ export function pathBasename(path: string): string {
     return path.split(/[\\/]/).pop() || path;
 }
 
+export function AdvancedFields({label, hasError, children}: {
+    label: string;
+    hasError: boolean;
+    children: React.ReactNode;
+}) {
+    return <details key={String(hasError)} open={hasError || undefined} className="advanced field full"><summary>{label}</summary><div className="fields">{children}</div></details>;
+}
+
+function FieldHelp({label, text}: {label: string; text: string}) {
+    const id = useId();
+    const [open, setOpen] = useState(false);
+    return <div className="schema-field-help">
+        <button type="button" aria-label={'About ' + label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>ⓘ</button>
+        <small id={id} hidden={!open}>{text}</small>
+    </div>;
+}
+
 export function SchemaField({ name, schema, root, value, onChange, required = false, path = [name], errors = [], port: declaredPort, ports = [], onBusy }: Props) {
     const selector = path.filter(p => typeof p === 'string').join('.');
     const port = declaredPort || ports.find(p => (p.runtime_selector || p.config_field).replace(/\[\]/g, '') === selector);
@@ -183,6 +200,7 @@ export function SchemaField({ name, schema, root, value, onChange, required = fa
     const nullable = (resolved.anyOf || resolved.oneOf || []).some(v => resolveSchema(v, root).type === 'null');
     const [choice, setChoice] = useState(-1);
     const selected = choice >= 0 ? concrete(choices[choice], root, value) : s;
+    const checkbox = selected.type === 'boolean' && s['x-widget'] === 'checkbox' && !nullable;
     const renderInput = () => {
         if (selected.enum) {
             const labels = resolved['x-enum-labels'] || selected['x-enum-labels'] || {};
@@ -192,13 +210,21 @@ export function SchemaField({ name, schema, root, value, onChange, required = fa
                 {selected.enum.map((v, i) => <option key={i} value={JSON.stringify(v)}>{labels[String(v)] || String(v)}</option>)}
             </select>;
         }
+        if (checkbox)
+            return <label className="schema-checkbox" htmlFor={id}><input id={id} type="checkbox" checked={Boolean(value ?? s.default)} aria-describedby={s.description ? id + '-help' : undefined} onChange={e => onChange(e.target.checked)}/>{label}</label>;
         if (selected.type === 'boolean')
             return <select id={id} value={value === true ? 'true' : value === false ? 'false' : value === null ? 'null' : 'unset'} onChange={e => onChange(e.target.value === 'unset' ? undefined : e.target.value === 'null' ? null : e.target.value === 'true')}>{(!required || nullable) && <option value="unset">Use default / unset</option>}{nullable&&<option value="null">Not set (null)</option>}<option value="true">Enabled</option><option value="false">Disabled</option></select>;
-        if (selected.type === 'object' && selected.properties)
-            return <div className="nested-fields fields">{Object.entries(selected.properties).map(([key, child]) => <SchemaField key={key} name={key} schema={child} root={root} required={selected.required?.includes(key)} path={[...path, key]} errors={errors} ports={ports} value={(value as Record<string, unknown> | null)?.[key]} onChange={v => { const updated = { ...(value as object || {}) } as Record<string, unknown>; if (v === undefined)
+        if (selected.type === 'object' && selected.properties) {
+            const entries = Object.entries(selected.properties);
+            const advanced = entries.filter(([, child]) => resolveSchema(child, root)['x-advanced']);
+            const renderChild = ([key, child]: [string, Schema]) => <SchemaField key={key} name={key} schema={child} root={root} required={selected.required?.includes(key)} path={[...path, key]} errors={errors} ports={ports} value={(value as Record<string, unknown> | null)?.[key]} onChange={v => { const updated = { ...(value as object || {}) } as Record<string, unknown>; if (v === undefined)
                 delete updated[key];
             else
-                updated[key] = v; onChange(updated); }} onBusy={onBusy}/>)}</div>;
+                updated[key] = v; onChange(updated); }} onBusy={onBusy}/>;
+            return <div className="nested-fields fields">{entries.filter(entry => !advanced.includes(entry)).map(renderChild)}
+                {advanced.length > 0 && <AdvancedFields label={'Advanced ' + label.toLowerCase() + ' settings'} hasError={advanced.some(([key]) => errors.some(error => [...path, key].every((part, index) => error.loc[index] === part)))}>{advanced.map(renderChild)}</AdvancedFields>}
+            </div>;
+        }
         if (selected.type === 'array') {
             const items = Array.isArray(value) ? value : [], item = selected.items || selected.prefixItems?.[0] || {};
             const itemSchema = concrete(item, root);
@@ -215,5 +241,5 @@ export function SchemaField({ name, schema, root, value, onChange, required = fa
         return <JsonEditor label={label} value={value} onChange={onChange} onBusy={onBusy}/>;
     };
     const complex = selected.type === 'object' || selected.type === 'array';
-    return <div className={`field ${complex ? 'full' : ''}`}><label htmlFor={port || complex ? undefined : id}>{label}{required && <span className="required">*</span>}</label>{choices.length > 1 && <select aria-label={`${label} variant`} value={Math.max(0, choice)} onChange={e => { const index = Number(e.target.value); setChoice(index); onChange(schemaDefault(choices[index], root)); }}>{choices.map((v, i) => <option key={i} value={i}>{v.title || v.type || `Variant ${i + 1}`}</option>)}</select>}{renderInput()}{nullable&&selected.type!=='boolean'&&!selected.enum&&<small><button className="text-link" type="button" onClick={()=>onChange(value===null?undefined:null)}>{value===null?'Explicitly unset (null) · Use default instead':'Set to null'}</button></small>}{s.description && <small id={`${id}-help`}>{s.description}</small>}{fieldErrors.map((e, i) => <small className="field-error" role="alert" key={i}>{e.msg}</small>)}</div>;
+    return <div className={`field ${complex || checkbox ? 'full' : ''}`}>{!checkbox && <label htmlFor={port || complex ? undefined : id}>{label}{required && <span className="required">*</span>}</label>}{s['x-help'] && <FieldHelp label={label} text={s['x-help']}/>}{choices.length > 1 && <select aria-label={`${label} variant`} value={Math.max(0, choice)} onChange={e => { const index = Number(e.target.value); setChoice(index); onChange(schemaDefault(choices[index], root)); }}>{choices.map((v, i) => <option key={i} value={i}>{v.title || v.type || `Variant ${i + 1}`}</option>)}</select>}{renderInput()}{nullable&&selected.type!=='boolean'&&!selected.enum&&<small><button className="text-link" type="button" onClick={()=>onChange(value===null?undefined:null)}>{value===null?'Explicitly unset (null) · Use default instead':'Set to null'}</button></small>}{s.description && <small id={`${id}-help`}>{s.description}</small>}{fieldErrors.map((e, i) => <small className="field-error" role="alert" key={i}>{e.msg}</small>)}</div>;
 }

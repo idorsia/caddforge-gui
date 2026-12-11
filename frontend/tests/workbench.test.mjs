@@ -15,6 +15,19 @@ new Function('require','module','exports',bundle.outputFiles[0].text)(createRequ
 const module=common.exports;
 const {resolveSchema,concrete,schemaDefault,configYaml,withBase,apiGet,saveDraft,loadDraft,SchemaField,NetworkResults,createElement,renderToStaticMarkup}=module;
 
+test('schema guidance keeps the checkbox, help and advanced field errors accessible',()=>{
+ const schema={type:'object',properties:{
+  prioritize:{type:'boolean',title:'Prioritize an analogue',default:false,'x-widget':'checkbox',description:'Uses one ligand slot.'},
+  bins:{type:'integer','x-advanced':true,'x-help':'Divide the measured range into bands.'},
+ }};
+ const html=renderToStaticMarkup(createElement(SchemaField,{name:'affinity',schema,root:schema,value:{},onChange(){},errors:[{loc:['affinity','bins'],msg:'Choose at least two bands.',type:'value_error'}]}));
+ assert.match(html,/type="checkbox"/);
+ assert.match(html,/aria-describedby="[^"]+-help"/);
+ assert.match(html,/<details open="" class="advanced field full">/);
+ assert.match(html,/aria-label="About Bins"/);
+ assert.match(html,/Choose at least two bands/);
+});
+
 test('dark is the default, with explicit light preference and unavailable storage supported',()=>{
  entries.delete('caddforge-theme');assert.equal(module.initialTheme(),'dark');
  entries.set('caddforge-theme','light');assert.equal(module.initialTheme(),'light');
