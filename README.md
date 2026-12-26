@@ -189,7 +189,7 @@ on a secure origin after `editor` version 1 start or resume. Supply
 `request(params)` for editor RPC only, rejecting with the protocol error
 code and fields. Use `onDirty()` to revoke local submission, `onSaved(draft)`
 to retain the latest reviewed inputs and settings, and `onCancel()` to drop
-the receipt. Call `dispose()` on unmount, retaining the session to resume.
+the receipt. Use `onFinish()` to enter review. Await `dispose()` before switching drafts. A rejected drain means edits were not confirmed. Resume from the last acknowledged state.
 Cancel invalidates the session. To reopen from a saved draft, strip the
 receipt and start again. Sessions expire one hour after creation.
 

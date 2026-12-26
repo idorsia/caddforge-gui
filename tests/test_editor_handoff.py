@@ -29,6 +29,10 @@ class Config(BaseConfig):
     source:Path
     copies:int=Field(2,ge=1,le=10)
 
+class EmptyCallback:
+    def __bool__(self): return False
+    def __call__(self,config,state):
+        return {"copies":state["count"]} if "count" in state else {"copies":state["copies"]}
 class Producer:
     section="fixture"
     name="repeat"
@@ -41,8 +45,7 @@ class Producer:
     def inspect_host_input(self,*args): return Item(format="txt",records=("one",))
     def host_editor_state(self,config):
         return {"copies":config.copies,"label":config.source.read_text()}
-    def host_editor_patch(self,config,state):
-        return {"copies":state["copies"]}
+    host_editor_patch=EmptyCallback()
 
 class Extension:
     plugin_id="fixture"
@@ -124,7 +127,7 @@ def test_handoff(tmp_path: Path) -> None:
         == "validation_failed"
     )
     assert client.call("editor", **common, action="resume")["dirty"]
-    client.call("editor", **common, action="update", revision=1, state={"copies": 4})
+    client.call("editor", **common, action="update", revision=1, state={"count": 4})
     saved = client.call("editor", **common, action="save", revision=2)
     assert client.call("review", **saved["draft"])["snapshot"]["settings"] == {"copies": 4}
     assert not (tmp_path / "state" / "runs").exists()
@@ -147,3 +150,13 @@ def test_confined_bundle(tmp_path: Path) -> None:
     (assets / "link.js").symlink_to(tmp_path / "outside.js")
     with pytest.raises(ValueError):
         document(str(assets), "link.js", "test")
+
+
+def test_invalid_callback(tmp_path: Path) -> None:
+    client, _, _ = launch(tmp_path)
+    (tmp_path / "demo.py").write_text(
+        PRODUCER.replace("host_editor_patch=EmptyCallback()", "host_editor_patch=0")
+    )
+    result = client.call("catalog")
+    tool = next(t for t in result["tools"] if t["id"] == "fixture/repeat")
+    assert "missing:editor.v1" in tool["blockers"]["setup"]

@@ -116,6 +116,10 @@ class WorkbenchService:
         result = {key: data[key] for key in keys}
         spec = getattr(self.tool.plugin, "host_spec", None)
         if "editor.v1" in getattr(getattr(spec, "setup", None), "required", ()):
+            for name in ("host_editor_state", "host_editor_patch"):
+                callback = getattr(self.tool.plugin, name, None)
+                if callback is not None and not callable(callback):
+                    raise ValueError("Invalid editor callback")
             source = self.editor_document()
             (editor,) = self.descriptor.editors
             result["editor"] = {
@@ -142,7 +146,7 @@ class WorkbenchService:
         project = getattr(self.tool.plugin, "host_editor_state", None)
         values = (
             project(config)
-            if project
+            if project is not None
             else config.model_dump(mode="json", include=set(editor.config_fields))
         )
         return _portable(values, self.root)
@@ -151,7 +155,7 @@ class WorkbenchService:
         """Normalize acknowledged state into a patch. Core checks scope and revalidates it."""
         convert = getattr(self.tool.plugin, "host_editor_patch", None)
         values = _portable(state, self.root)
-        return _portable(convert(config, values) if convert else values, self.root)
+        return _portable(convert(config, values) if convert is not None else values, self.root)
 
     def validate(self, values: dict[str, Any]) -> tuple[BaseConfig, dict[str, Any]]:
         """Use the standalone validators, preparation callbacks and scientific review."""

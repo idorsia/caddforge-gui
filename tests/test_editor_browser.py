@@ -45,10 +45,10 @@ def test_sandbox(tmp_path: Path) -> None:
 
         def mount(s: dict) -> None:
             page.evaluate(
-                """async ([d,s])=>{window.saved=null;window.cancelled=false;
+                """async ([d,s])=>{window.saved=null;window.cancelled=false;window.finished=false;window.changes=0;
              window.adapter=await mountEditor(document.querySelector('#host'),d,s,{
-               request: async p=>{const r=await requestEditor(p);if(r.error) throw {code:r.error,fields:r.fields};return r.result;},
-               onDirty:()=>window.saved=null,onSaved:d=>window.saved=d,onCancel:()=>window.cancelled=true});}""",
+               request: async p=>{if(window.delay && p.action==="update")await window.delay;const r=await requestEditor(p);if(r.error) throw {code:r.error,fields:r.fields};return r.result;},
+               onFinish:()=>window.finished=true,onDirty:()=>{window.changes++;window.saved=null;},onSaved:d=>window.saved=d,onCancel:()=>window.cancelled=true});}""",
                 [tool["workbench"]["editor"], s],
             )
             expect(page.frame_locator("iframe").locator("input")).to_be_visible()
@@ -100,7 +100,37 @@ def test_sandbox(tmp_path: Path) -> None:
             assert not (p / "state/runs").exists()
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             page.screenshot(path=str(evidence / (theme + ".png")))
+            page.evaluate("adapter.dispose()")
+            mount(client.call("editor", version=1, action="resume", session=s["session"]))
+            page.wait_for_function("!!window.saved")
+            page.get_by_role("button", name="Continue to review").click()
+            page.wait_for_function("window.finished")
+            assert not page.frames[1:]
+            assert client.call("review", **page.evaluate("window.saved"))["snapshot"][
+                "settings"
+            ] == {"copies": 4}
+            mount(client.call("editor", version=1, action="resume", session=s["session"]))
             page.get_by_role("button", name="Cancel editing").click()
             page.wait_for_function("window.cancelled")
             assert not page.frames[1:]
+        for failure in [False, True]:
+            s = client.call("editor", version=1, action="start", draft=draft)
+            mount(s)
+            page.evaluate(
+                "window.delay=new Promise((resolve,reject)=>{window.release=resolve;window.fail=reject;});void 0"
+            )
+            selector.fill("1")
+            selector.fill("7")
+            page.wait_for_function("window.changes===2")
+            page.evaluate("window.done=adapter.dispose().then(()=>true,()=>false);void 0")
+            page.evaluate("window.fail()" if failure else "window.release()")
+            assert page.evaluate("window.done") is not failure
+            assert page.evaluate("window.changes") == 2
+            if not failure:
+                assert (
+                    client.call("editor", version=1, action="resume", session=s["session"])[
+                        "state"
+                    ]["copies"]
+                    == 7
+                )
         browser.close()
