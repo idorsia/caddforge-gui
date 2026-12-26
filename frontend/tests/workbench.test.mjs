@@ -579,3 +579,17 @@ test('installed resources recognize non-null scalar and list defaults', () => {
         assert.match(render(null), /Reset/);
     }
 });
+
+test('coupled schedules preserve the declared column count',()=>{
+ for(const width of [3,6]){
+  const row=Array.from({length:width},(_,i)=>i%2);
+  assert.deepEqual(module.parseLambdaTable(row.join(', ')+'\n'+row.join('\t'),width),[row,row]);
+  for(const invalid of [row.slice(1).join(','),row.join(',')+',0',row.join(',')+',',row.join(',,'),'',row.join(',')+'\n1']){
+   assert.equal(module.parseLambdaTable(invalid,width),null);
+  }
+  const fields=row.map((_,i)=>({path:String(i),label:'Component '+i}));
+  const html=renderToStaticMarkup(createElement(module.LambdaSchedule,{title:'Complex',fields,values:row.map(()=>[0,1]),onChange:()=>{}}));
+  assert.equal((html.match(/<polyline/g)||[]).length,width);
+  assert.equal((html.match(/type="number"/g)||[]).length,2*width);
+ }
+});

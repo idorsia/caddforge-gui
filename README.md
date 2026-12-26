@@ -205,3 +205,13 @@ example, keep standalone file paths out of the portable patch and return
 only reviewed record selections. Each name must also be editable in the
 Host contract. The default projection follows this narrower scope. Custom
 state callbacks remain responsible for producing safe, path-free state.
+
+The shared lambda editor uses the producer's ordered schedule fields for
+each row, plotted series and paste operation. Paste one full window per
+line using commas, tabs, semicolons or spaces. Every value must be in [0, 1].
+
+The installed Workbench service also supports an optional pure plugin
+callback `validate_host_settings(settings)`. The service passes a copy of
+the supplied editable method fields before standalone validation. Raise
+a Pydantic validation error with a field location for settings that require
+a more restrictive portable policy. The callback cannot rewrite the draft.

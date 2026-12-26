@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from copy import deepcopy
 from inspect import signature
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,9 @@ from pydantic_core import PydanticCustomError
 from .config import GuiConfig
 from .scoped_editor import document
 from .workbench import Workbench, record_settings_versions
+
+
+HOST_SETTINGS_VALIDATION = True
 
 
 def _invalid(errors: list[dict[str, Any]]) -> ValidationError:
@@ -171,6 +175,10 @@ class WorkbenchService:
 
     def validate(self, values: dict[str, Any]) -> tuple[BaseConfig, dict[str, Any]]:
         """Use the standalone validators, preparation callbacks and scientific review."""
+        check = getattr(self.tool.plugin, "validate_host_settings", None)
+        if check is not None:
+            editable = self.tool.plugin.host_spec.editable
+            check(deepcopy({key: values[key] for key in editable if key in values}))
         for spec in self.descriptor.settings:
             _check_settings(values.get(spec.config_field), spec.config_field)
         cfg, errors = self.workbench.validate(self.tool.section, self.tool.name, values)
