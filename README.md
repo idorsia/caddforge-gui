@@ -166,3 +166,35 @@ standalone Workbench and external service resolve the same GUI declaration,
 model and settings providers. The service starts no HTTP listener. Core owns
 asset handles, compute policy, submission and durable replay. Editors and
 upstream pipelines require their own supported handoff.
+
+### Scoped editor handoff (unreleased)
+
+With editor-enabled Core, declare `editor.v1` as a required setup capability.
+The installed Workbench provider resolves one existing `GuiEditorSpec`.
+The tool plugin supplies `host_editor_module`, a bundled JavaScript file
+relative to the extension frontend directory. Standalone editors continue
+to use their original module. The portable module exports
+`mount(host, {state, onChange, signal})` and returns a disposable object.
+Call `onChange` with the complete JSON object on each scientific edit.
+Do not pass paths, host handles or credentials to the module. Use
+`host_editor_state(config)` for a portable projection and
+`host_editor_patch(config, state)` to validate and convert edits.
+Without callbacks the state is the editor's declared editable settings.
+The patch may update only those settings. Core validates the full draft
+again before save and checks the saved revision at review and submission.
+
+Use the trusted host adapter in `static/assets/editor-handoff.js`.
+Call `mountEditor(element, tool.workbench.editor, session, callbacks)`
+on a secure origin after `editor` version 1 start or resume. Supply
+`request(params)` for editor RPC only, rejecting with the protocol error
+code and fields. Use `onDirty()` to revoke local submission, `onSaved(draft)`
+to retain the latest reviewed inputs and settings, and `onCancel()` to drop
+the receipt. Use `onFinish()` to enter review. Await `dispose()` before switching drafts. A rejected drain means edits were not confirmed. Resume from the last acknowledged state.
+Cancel invalidates the session. To reopen from a saved draft, strip the
+receipt and start again. Sessions expire one hour after creation.
+
+The adapter hashes the document and runs it in a script-only sandbox
+with a dedicated MessageChannel. Keep producer code out of the parent.
+A saved draft still needs explicit review and submission. For browser
+verification install Playwright and Chromium separately and run the
+browser test with `python -m pytest tests/test_editor_browser.py` using an installed GUI and editor-enabled Core. Set `CADDFORGE_CHROMIUM` to select a Chromium executable.
