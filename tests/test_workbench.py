@@ -998,3 +998,35 @@ def test_optional_host_service_shares_standalone_model(host, tmp_path, monkeypat
     version[0] = "1.3"
     with pytest.raises(ValueError, match="Settings version changed"):
         service.prepared(config, job, review)
+
+
+def test_external_provider_rejects_paths_and_preserves_field_errors(host, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from caddforge.gui import GuiSettingsSpec
+    from pydantic import ValidationError
+    from caddforge_gui.host import WorkbenchService, _portable
+
+    workbench, tool = host
+    tool.section, tool.name = "demo", "example"
+    spec, extension = workbench.tools["demo/example"]
+    spec = replace(spec, review_adapter=lambda cfg: {"secret": cfg.source})
+    monkeypatch.setattr("caddforge_gui.host.discover_gui_extensions",
+                        lambda: [replace(extension, tools=(spec,))])
+    service = WorkbenchService(tmp_path, tool)
+    with pytest.raises(ValidationError) as error:
+        service.validate({})
+    assert error.value.errors()[0]["loc"] == ("source",)
+    with pytest.raises(ValidationError, match="unscoped_path"):
+        service.validate({"source": tmp_path / "private.txt"})
+
+    def broken(config):
+        raise ValueError("Invalid custom settings")
+
+    spec = replace(spec, settings=(GuiSettingsSpec("options", "Settings", broken),))
+    service = WorkbenchService(tmp_path, tool)
+    with pytest.raises(ValidationError) as error:
+        service.validate({"source": tmp_path / "private.txt"})
+    assert error.value.errors()[0]["loc"] == ("options",)
+    assert error.value.errors()[0]["type"] == "invalid_settings"
+    assert _portable({"unit": "1 / picosecond"}) == {"unit": "1 / picosecond"}
