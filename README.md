@@ -155,3 +155,14 @@ tool settings remain effective. Scratch data is synchronized resiliently and old
 progress/activity/declared engine logs are retained with execution attempts. OpenFE
 edges use the ordinary callable worker lifecycle and live log copy-back. Detailed
 OpenFE iteration estimates are intentionally unavailable without validated counters.
+
+### Optional Host API service (unreleased)
+
+In a compatible installation the `caddforge.host_services` entry point
+`workbench.v1` supplies setup metadata, model validation, retained-asset
+preparation hooks and reviewed settings to the local Core bridge. A producer
+declares the capability as required or optional for its operations. The
+standalone Workbench and external service resolve the same GUI declaration,
+model and settings providers. The service starts no HTTP listener. Core owns
+asset handles, compute policy, submission and durable replay. Editors and
+upstream pipelines require their own supported handoff.

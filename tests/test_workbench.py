@@ -963,3 +963,85 @@ def test_alignment_scene_preserves_both_exact_records(host):
     assert row['scene']['candidate']['url'].endswith('record_index=2')
     assert row['scene']['reference']['url'].endswith('record_index=1')
     assert 'receptor' not in row['scene']
+
+
+def test_optional_host_service_shares_standalone_model(host, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from caddforge.gui import GuiSettingsSpec
+    from caddforge_gui.host import WorkbenchService
+
+    workbench, tool = host
+    spec, extension = workbench.tools["demo/example"]
+    tool.section, tool.name = "demo", "example"
+    version = ["1.2"]
+    spec = replace(
+        spec,
+        settings=(GuiSettingsSpec("options", "Options", lambda _: {"engine_version": version[0]}),),
+        review_adapter=lambda cfg: {"threshold": cfg.threshold},
+    )
+    extension = replace(extension, tools=(spec,))
+    workbench.tools["demo/example"] = (spec, extension)
+    monkeypatch.setattr("caddforge_gui.host.discover_gui_extensions", lambda: [extension])
+    service = WorkbenchService(tmp_path, tool)
+    standalone = workbench.descriptor("demo", "example")
+    external = service.describe()
+    for field in ("groups", "settings", "managed_fields", "defaults", "results", "input_choices"):
+        assert external[field] == json.loads(json.dumps(standalone[field]))
+    source = tmp_path / "source.txt"
+    source.write_text("example")
+    config, review = service.validate({"source": source, "threshold": 2})
+    assert review["review"] == {"threshold": 2}
+    job = Job("test", "example")
+    service.prepared(config, job, review)
+    assert job.metadata["settings_versions"] == {"options": "1.2"}
+    version[0] = "1.3"
+    with pytest.raises(ValueError, match="Settings version changed"):
+        service.prepared(config, job, review)
+
+
+def test_external_provider_rejects_paths_and_preserves_field_errors(host, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from caddforge.gui import GuiSettingsSpec
+    from pydantic import ValidationError
+    from caddforge_gui.host import WorkbenchService, _portable
+
+    workbench, tool = host
+    tool.section, tool.name = "demo", "example"
+    spec, extension = workbench.tools["demo/example"]
+    spec = replace(spec, review_adapter=lambda cfg: {"secret": cfg.source})
+    monkeypatch.setattr("caddforge_gui.host.discover_gui_extensions",
+                        lambda: [replace(extension, tools=(spec,))])
+    service = WorkbenchService(tmp_path, tool)
+    with pytest.raises(ValidationError) as error:
+        service.validate({})
+    assert error.value.errors()[0]["loc"] == ("source",)
+    with pytest.raises(ValidationError, match="unscoped_path"):
+        service.validate({"source": tmp_path / "private.txt"})
+
+    def broken(config):
+        raise ValueError("Invalid custom settings")
+
+    spec = replace(spec, settings=(GuiSettingsSpec("options", "Settings", broken),))
+    service = WorkbenchService(tmp_path, tool)
+    with pytest.raises(ValidationError) as error:
+        service.validate({"source": tmp_path / "private.txt"})
+    assert error.value.errors()[0]["loc"] == ("options",)
+    assert error.value.errors()[0]["type"] == "invalid_settings"
+    assert _portable({"unit": "1 / picosecond"}) == {"unit": "1 / picosecond"}
+    for message in ("file (/tmp/file.csv)", "file:///tmp/file.csv", f"embedded{tmp_path}/private"):
+        with pytest.raises(ValidationError, match="unscoped_path"):
+            _portable({"summary": message}, tmp_path)
+
+
+def test_host_settings_cannot_reopen_unreviewed_local_files(tmp_path, monkeypatch):
+    from caddforge_gui.host import _check_settings
+    from pydantic import ValidationError
+
+    monkeypatch.chdir(tmp_path)
+    settings = {"custom": ["default.xml"]}
+    _check_settings(settings, "options")
+    (tmp_path / "default.xml").write_text("<ForceField/>")
+    with pytest.raises(ValidationError, match="unscoped_path"):
+        _check_settings(settings, "options")
