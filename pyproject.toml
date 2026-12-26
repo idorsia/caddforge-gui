@@ -22,6 +22,9 @@ authors = [
 ]
 license = { text = "MIT" }
 
+[project.entry-points."caddforge.host_services"]
+"workbench.v1" = "caddforge_gui.host:WorkbenchService"
+
 [project.scripts]
 caddforge-gui = "caddforge_gui.app:main"
 

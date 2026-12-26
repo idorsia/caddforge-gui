@@ -116,6 +116,23 @@ class SubmissionRequest(ConfigRequest):
     idempotency_key: str = Field(min_length=16, max_length=200)
 
 
+def record_settings_versions(descriptor: GuiToolSpec, config: dict[str, Any], job: Job) -> None:
+    """Verify and persist the reviewed settings for either submission client."""
+    versions = {}
+    reviewed_versions = config.get("__gui_settings_versions", {})
+    if not isinstance(reviewed_versions, dict) or len(reviewed_versions) > 50:
+        raise ValueError("Invalid reviewed settings versions")
+    for spec in descriptor.settings:
+        described = spec.describe(config)
+        actual = described["engine_version"]
+        reviewed = reviewed_versions.get(spec.config_field)
+        if reviewed is not None and reviewed != actual:
+            raise ValueError("Settings version changed; review the configuration again")
+        versions[spec.config_field] = actual
+    if versions:
+        job.metadata["settings_versions"] = versions
+
+
 class Workbench:
     """Application-scoped tool contracts and durable submission coordinator."""
 
@@ -422,19 +439,7 @@ class Workbench:
                     job.metadata["source_job_ids"] = merge_source_job_ids(
                         job.metadata.get("source_job_ids"), source_ids
                     )
-                    versions = {}
-                    reviewed_versions = payload.config.get("__gui_settings_versions", {})
-                    if not isinstance(reviewed_versions, dict) or len(reviewed_versions) > 50:
-                        raise ValueError("Invalid reviewed settings versions")
-                    for spec in descriptor.settings:
-                        described = spec.describe(payload.config)
-                        actual = described["engine_version"]
-                        reviewed = reviewed_versions.get(spec.config_field)
-                        if reviewed is not None and reviewed != actual:
-                            raise ValueError("Settings version changed; review the configuration again")
-                        versions[spec.config_field] = actual
-                    if versions:
-                        job.metadata["settings_versions"] = versions
+                    record_settings_versions(descriptor, payload.config, job)
                     if combined:
                         preparations.retain_inputs(self, cfg, job)
                     else:
