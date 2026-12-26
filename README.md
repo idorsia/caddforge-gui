@@ -2,7 +2,7 @@
 
 Install this plugin with `python -m pip install caddforge-gui`. It depends directly
 on `caddforge-core`; Python imports and CLI commands still use `caddforge`.
-GUI 0.11.0 requires `caddforge-core>=0.26.1` and supports contextual field help and collapsible advanced settings in FEP setup.
+GUI 0.12.0 requires `caddforge-core>=0.27.0` and supports contextual field help and collapsible advanced settings in FEP setup.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
@@ -52,8 +52,8 @@ caddforge gui --host 0.0.0.0 --port 8000
 
 ## Scientific workbench
 
-GUI 0.11.0 provides the scientific workbench with core 0.26.1 and the compatible
-plugin versions in bundle 0.29.0. The approved design lives in `design/mockup`.
+GUI 0.12.0 provides the scientific workbench with core 0.27.0 and the compatible
+plugin versions in bundle 0.30.0. The approved design lives in `design/mockup`.
 
 - Overview, searchable/paged Jobs, Tools and Settings use a common light/dark shell.
 - Every exposed tool uses Inputs → Method → Compute → Review. Models supply actual
@@ -156,7 +156,7 @@ progress/activity/declared engine logs are retained with execution attempts. Ope
 edges use the ordinary callable worker lifecycle and live log copy-back. Detailed
 OpenFE iteration estimates are intentionally unavailable without validated counters.
 
-### Optional Host API service (unreleased)
+### Optional Host API service
 
 In a compatible installation the `caddforge.host_services` entry point
 `workbench.v1` supplies setup metadata, model validation, retained-asset
@@ -167,7 +167,7 @@ model and settings providers. The service starts no HTTP listener. Core owns
 asset handles, compute policy, submission and durable replay. Editors and
 upstream pipelines require their own supported handoff.
 
-### Scoped editor handoff (unreleased)
+### Scoped editor handoff
 
 With editor-enabled Core, declare `editor.v1` as a required setup capability.
 The installed Workbench provider resolves one existing `GuiEditorSpec`.

@@ -1,6 +1,6 @@
 # Exposing a tool to the scientific workbench
 
-This is the contract for new GUI tools in GUI 0.11.0 and core 0.26.1. It is
+This is the contract for new GUI tools in GUI 0.12.0 and core 0.27.0. It is
 implemented by the host and the descriptors, docking, MD and OpenFE extensions.
 Use the compatible component versions in the documentation version matrix.
 The host owns shared setup, execution, progress and result interactions.
@@ -78,7 +78,7 @@ instructions in the field description. Use `x-advanced: true` to collapse a
 field within an input alternative or a nested object. The host opens the
 advanced section when a field inside it has a validation error.
 
-In unreleased Workbench builds a producer can mark a resource field with
+In Workbench a producer can mark a resource field with
 `x-caddforge-resource: {"role": "model checkpoint", "host_source": "installed model package"}`.
 The form shows the source and resets imported overrides to the JSON schema default, or null when absent.
 Declare a JSON default for non-null settings, including empty argument lists.
@@ -768,7 +768,7 @@ from another pair is insufficient. The host serves the exact recorded SDF record
 uses candidate/reference labels and preserves coordinates without implicit alignment.
 Missing pair evidence leaves the overlay unavailable; legacy tables remain usable.
 
-## Distributed tool execution (release candidate)
+## Distributed tool execution
 
 The host exposes `BaseConfig.distribution` in Compute only for tools declaring
 applicable `SplitContract.prepare` and `.collect` policies. Review and persisted
@@ -787,7 +787,7 @@ then proceed after original external sources disappear. Inspection stays bounded
 and does not hash scientific files in HTTP requests.
 
 
-### Slurm execution independence (release candidate)
+### Slurm execution independence
 
 Standalone distributed Slurm jobs submit all chunk arrays (or individual jobs)
 and an all-done collector before reporting submission success. The collector uses
