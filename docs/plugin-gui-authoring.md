@@ -80,8 +80,8 @@ advanced section when a field inside it has a validation error.
 
 In unreleased Workbench builds a producer can mark a resource field with
 `x-caddforge-resource: {"role": "model checkpoint", "host_source": "installed model package"}`.
-The form shows the source and permits clearing an imported override to null.
-Use this for nullable settings where the worker selects the installed resource.
+The form shows the source and resets imported overrides to the JSON schema default, or null when absent.
+Declare a JSON default for non-null settings, including empty argument lists.
 Validate that restriction independently in the producer and any process API
 integration. The display hint alone cannot enforce resource ownership.
 
