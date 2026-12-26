@@ -550,3 +550,20 @@ test('molecular alignment displays both exact SDF models with distinct represent
   assert.ok(colors.includes(0xaaaaaa));assert.ok(colors.includes(0x4eb8db));
  }finally{plugin.dispose();}
 });
+
+test('installed resources replace path controls and allow resetting imported overrides',()=>{
+ const schema={type:'object',properties:{
+  weights:{anyOf:[{type:'string',format:'path'},{type:'null'}],
+   'x-caddforge-resource':{role:'weights',host_source:'installed example model'}},
+  count:{type:'integer'}
+ }};
+ const render=weights=>renderToStaticMarkup(createElement(SchemaField,{
+   name:'generation',schema,root:schema,value:{weights},onChange(){},
+   ports:[{config_field:'generation',runtime_selector:'generation.weights',kind:'file'}]
+ }));
+ assert.match(render(null),/Provided by .*installed example model/);
+ assert.match(render(null),/Count/);
+ assert.doesNotMatch(render(null),/Upload|Reset|Previous job/);
+ assert.match(render('custom.pt'),/Reset Weights/);
+ assert.doesNotMatch(render('custom.pt'),/custom.pt|Upload/);
+});

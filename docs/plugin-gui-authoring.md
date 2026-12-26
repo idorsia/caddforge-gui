@@ -78,6 +78,13 @@ instructions in the field description. Use `x-advanced: true` to collapse a
 field within an input alternative or a nested object. The host opens the
 advanced section when a field inside it has a validation error.
 
+In unreleased Workbench builds a producer can mark a resource field with
+`x-caddforge-resource: {"role": "model checkpoint", "host_source": "installed model package"}`.
+The form shows the source and permits clearing an imported override to null.
+Use this for nullable settings where the worker selects the installed resource.
+Validate that restriction independently in the producer and any process API
+integration. The display hint alone cannot enforce resource ownership.
+
 Groups contain top-level config field names and must reference real fields. Use
 `step="inputs"` to arrange input fields; `advanced=True` hides auxiliary inputs in an
 expander. Unassigned method fields appear in advanced settings automatically. Do not

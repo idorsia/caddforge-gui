@@ -3,6 +3,7 @@ export type ConfigData = Record<string, unknown>;
 export type Schema = {
     "x-enum-labels"?: Record<string, string>;
     "x-advanced"?: boolean;
+    "x-caddforge-resource"?: {role: string; host_source: string};
     "x-help"?: string;
     "x-widget"?: "checkbox";
     type?: string | string[];
