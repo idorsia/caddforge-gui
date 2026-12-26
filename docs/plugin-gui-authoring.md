@@ -149,11 +149,19 @@ reviewed versions in `job.metadata.settings_versions` and reject mismatches befo
 scientific preparation. Browser `__gui_settings_versions` is draft metadata, stripped
 from scientific config. CLI/Python dictionaries and scientific defaults stay unchanged.
 
-Optional `schedules` records have `title`, three ordered `fields` (electrostatics,
-van der Waals, restraints), and `count_field`. The shared table/plot applies all
-three columns and the replica count in one patch. Adding/removing windows is explicit;
-never interpolate a scientific schedule automatically. Native coupled validation is
-still required. Keep independent repeats distinct from lambda replicas.
+Optional `schedules` records declare a `title`, ordered `fields` and a
+`count_field`. Each window has one cell per declared field. ABFE uses
+electrostatics, van der Waals and restraints. SepTop declares six columns,
+one A/B pair for each of those components. The shared editor applies all
+columns and the replica count together. Add or remove windows explicitly.
+Never interpolate a scientific schedule automatically. Validate all coupled
+columns natively. Keep independent repeats distinct from lambda replicas.
+
+For portable-only restrictions, a plugin can implement the pure
+`validate_host_settings(settings)` callback. The Workbench service passes
+a copy of supplied editable fields before standalone validation. Report a
+Pydantic validation error at the offending field. The service exposes
+`HOST_SETTINGS_VALIDATION` in `caddforge_gui.host` for compatibility checks.
 
 ## Optional preparation tools
 

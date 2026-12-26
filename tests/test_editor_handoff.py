@@ -42,6 +42,12 @@ class Producer:
     host_spec=HostSpec(editable=("copies",),requirements=Requirements(planning=(),local=()),
         setup=Capabilities(required=("editor.v1",)),execution=Capabilities(),results=Capabilities())
     host_editor_module="portable.js"
+    def validate_host_settings(self, settings):
+        from pydantic import ValidationError
+        assert set(settings)<=set(self.host_spec.editable)
+        if settings.get("copies")==37:
+            raise ValidationError.from_exception_data("Settings",[dict(loc=("copies",),type="int_type",input=None)])
+        settings["copies"]=37
     def inspect_host_input(self,*args): return Item(format="txt",records=("one",))
     def host_editor_state(self,config):
         return {"copies":config.copies,"label":config.source.read_text()}
@@ -176,3 +182,12 @@ def test_portable_subset(tmp_path: Path, fields: str) -> None:
         assert not tool["blockers"]["setup"]
     else:
         assert "missing:editor.v1" in tool["blockers"]["setup"]
+
+def test_portable_validation_location(tmp_path: Path) -> None:
+    client, _, draft = launch(tmp_path)
+    draft["settings"] = {"copies": 37}
+    response = client.request("validate", **draft)
+    assert response["error"] == "validation_failed"
+    assert response["fields"] == [{"loc": ["copies"], "type": "int_type"}]
+    draft["settings"] = {"copies": 2}
+    assert client.call("validate", **draft)["settings"]["copies"] == 2

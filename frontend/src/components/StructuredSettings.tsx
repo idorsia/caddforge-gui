@@ -106,15 +106,24 @@ export function SettingsControls({descriptor,config,onChange,onBusy,errors,spec,
 
 }
 
+export function parseLambdaTable(text:string,width:number):number[][]|null {
+    const rows=text.replace(/\r?\n$/,'').split(/\r?\n/).map(line=>{
+        const cells=line.includes(',')||line.includes(';')||line.includes('\t') ?
+            line.split(/[,;\t]/) : line.trim().split(/\s+/);
+        return cells.map(cell=>cell.trim() ? Number(cell) : Number.NaN);
+    });
+    return width>0 && rows.every(row=>row.length===width && row.every(value=>Number.isFinite(value)&&value>=0&&value<=1)) ? rows : null;
+}
+
 export function LambdaSchedule({title,fields,values,onChange,onReset,initiallyOpen=false}:{title:string;fields:Setting[];values:unknown[][];onChange:(rows:unknown[][])=>void;onReset?:()=>void;initiallyOpen?:boolean}) {
     const [page,setPage]=useState(0),[paste,setPaste]=useState(''),[error,setError]=useState('');
     const rows=Array.from({length:Math.max(0,...values.map(v=>v?.length||0))},(_,i)=>values.map(v=>v?.[i]??''));
     useEffect(()=>setPage(p=>Math.min(p,Math.max(0,Math.ceil(rows.length/25)-1))),[rows.length]);
-    const colors=['#72c7c1','#d7b57a','#a798e3'];
-    return <details className="advanced" open={initiallyOpen}><summary>{title} · {rows.length} lambda windows / replicas</summary><p className="muted small">Edit all three components together. Adding or removing a row also changes the replica count. No schedule is interpolated automatically.</p>{onReset&&<Button kind="sm quiet" onClick={onReset}>Reset schedule and replica count</Button>}
+    const colors=fields.map((_,index)=>`hsl(${(177+index*137.5)%360} 60% 48%)`);
+    return <details className="advanced" open={initiallyOpen}><summary>{title} · {rows.length} lambda windows / replicas</summary><p className="muted small">Edit all {fields.length} components together. Adding or removing a row also changes the replica count. No schedule is interpolated automatically.</p>{onReset&&<Button kind="sm quiet" onClick={onReset}>Reset schedule and replica count</Button>}
         <svg viewBox="0 0 600 150" role="img" aria-label={`${title} lambda schedule`} style={{width:'100%',maxHeight:180}}>{values.map((values,index)=><polyline key={index} fill="none" stroke={colors[index]} strokeWidth="2" points={values.map((value,i)=>typeof value==='number'?`${20+i/Math.max(1,rows.length-1)*560},${130-value*110}`:'').join(' ')}/>)}</svg>
-        <div className="table-scroll"><table className="data-table"><thead><tr><th>Window</th>{fields.map((field,index)=><th key={field.path} style={{color:colors[index]}}>{field.label}</th>)}<th/></tr></thead><tbody>{rows.slice(page*25,page*25+25).map((row,index)=><tr key={page*25+index}><td>{page*25+index+1}</td>{row.map((value,column)=><td key={column}><input type="number" min="0" max="1" step="any" aria-label={`${fields[column].label} window ${page*25+index+1}`} value={String(value)} onChange={e=>{const next=rows.map(r=>[...r]);next[page*25+index][column]=e.target.value===''?'':Number(e.target.value);onChange(next)}}/></td>)}<td><Button kind="sm" onClick={()=>onChange(rows.filter((_,i)=>i!==page*25+index))}>Remove</Button></td></tr>)}</tbody></table></div>
-        <div className="flex"><Button kind="sm" disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous windows</Button><Button kind="sm" disabled={(page+1)*25>=rows.length} onClick={()=>setPage(p=>p+1)}>More windows</Button><Button kind="sm" onClick={()=>{onChange([...rows,['','','']]);setPage(Math.floor(rows.length/25))}}>Add window</Button></div>
-        <details><summary>Paste table (electrostatics, van der Waals, restraints)</summary><textarea aria-label={`Paste ${title} lambda table`} value={paste} onChange={e=>setPaste(e.target.value)} placeholder="0, 0, 0"/><Button kind="sm" onClick={()=>{const next=paste.trim().split(/\r?\n/).map(line=>line.trim().split(/[\s,;]+/).map(Number));if(!next.length||next.some(row=>row.length!==3||row.some(v=>!Number.isFinite(v)||v<0||v>1))){setError('Provide three numeric columns between 0 and 1 for every row.');return;}setError('');onChange(next);setPage(0)}}>Apply table and replica count</Button>{error&&<Notice tone="error">{error}</Notice>}</details>
+        <div className="table-scroll"><table className="data-table"><thead><tr><th>Window</th>{fields.map((field,index)=><th key={field.path} style={{color:"var(--ink)",fontSize:"0.8rem",borderBottom:"3px solid "+colors[index]}}>{field.label}</th>)}<th/></tr></thead><tbody>{rows.slice(page*25,page*25+25).map((row,index)=><tr key={page*25+index}><td>{page*25+index+1}</td>{row.map((value,column)=><td key={column}><input type="number" min="0" max="1" step="any" aria-label={`${fields[column].label} window ${page*25+index+1}`} value={String(value)} onChange={e=>{const next=rows.map(r=>[...r]);next[page*25+index][column]=e.target.value===''?'':Number(e.target.value);onChange(next)}}/></td>)}<td><Button kind="sm" onClick={()=>onChange(rows.filter((_,i)=>i!==page*25+index))}>Remove</Button></td></tr>)}</tbody></table></div>
+        <div className="flex"><Button kind="sm" disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous windows</Button><Button kind="sm" disabled={(page+1)*25>=rows.length} onClick={()=>setPage(p=>p+1)}>More windows</Button><Button kind="sm" onClick={()=>{onChange([...rows,fields.map(()=>'')]);setPage(Math.floor(rows.length/25))}}>Add window</Button></div>
+        <details><summary>Paste table ({fields.map(field=>field.label).join(', ')})</summary><textarea aria-label={`Paste ${title} lambda table`} value={paste} onChange={e=>setPaste(e.target.value)} placeholder={fields.map(()=>0).join(', ')}/><Button kind="sm" onClick={()=>{const next=parseLambdaTable(paste,fields.length);if(!next){setError(`Provide ${fields.length} numeric columns between 0 and 1 for every row.`);return;}setError('');onChange(next);setPage(0)}}>Apply table and replica count</Button>{error&&<Notice tone="error">{error}</Notice>}</details>
     </details>;
 }
