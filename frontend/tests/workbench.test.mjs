@@ -567,3 +567,15 @@ test('installed resources replace path controls and allow resetting imported ove
  assert.match(render('custom.pt'),/Reset Weights/);
  assert.doesNotMatch(render('custom.pt'),/custom.pt|Upload/);
 });
+
+test('installed resources recognize non-null scalar and list defaults', () => {
+    for (const [expected, override] of [['engine', 'custom'], [[], ['custom']]]) {
+        const schema = {default: expected, 'x-caddforge-resource': {role:'engine', host_source:'installation'}};
+        const render = value => renderToStaticMarkup(createElement(SchemaField, {
+            name:'engine', schema, root:schema, value, onChange(){}, ports:[]
+        }));
+        assert.doesNotMatch(render(structuredClone(expected)), /Reset/);
+        assert.match(render(override), /Reset/);
+        assert.match(render(null), /Reset/);
+    }
+});
