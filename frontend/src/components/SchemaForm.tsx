@@ -202,9 +202,9 @@ export function SchemaField({ name, schema, root, value, onChange, required = fa
     const selected = choice >= 0 ? concrete(choices[choice], root, value) : s;
     const resource = resolved['x-caddforge-resource'];
     if (resource && typeof resource.host_source === 'string' && resource.host_source.trim()) {
-        return <div className="field full">
+        return <div className="field full installed-resource">
             <strong>{label}</strong>
-            <span>Provided by {resource.host_source}</span>
+            <div>Provided by {resource.host_source}</div>
             {value != null && <Notice tone="warning">
                 This imported override cannot be used here.
                 <Button kind="sm" onClick={() => onChange(null)}>Reset {label}</Button>
