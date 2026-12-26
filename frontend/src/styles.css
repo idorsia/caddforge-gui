@@ -251,3 +251,4 @@ svg{vertical-align:middle} .icon{width:17px;height:17px;flex-shrink:0;stroke-wid
 .schema-field-help [hidden] {display:none}
 .field .schema-checkbox {align-items:flex-start;font-size:12px;margin-bottom:4px}
 .field .schema-checkbox input {width:auto;margin:2px 0 0}
+.installed-resource .notice.warning, .installed-resource .notice .btn{color:var(--ink)}
