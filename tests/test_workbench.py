@@ -1030,3 +1030,6 @@ def test_external_provider_rejects_paths_and_preserves_field_errors(host, tmp_pa
     assert error.value.errors()[0]["loc"] == ("options",)
     assert error.value.errors()[0]["type"] == "invalid_settings"
     assert _portable({"unit": "1 / picosecond"}) == {"unit": "1 / picosecond"}
+    for message in ("file (/tmp/file.csv)", "file:///tmp/file.csv", f"embedded{tmp_path}/private"):
+        with pytest.raises(ValidationError, match="unscoped_path"):
+            _portable({"summary": message}, tmp_path)

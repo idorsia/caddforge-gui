@@ -36,7 +36,7 @@ def _invalid(errors: list[dict[str, Any]]) -> ValidationError:
     )
 
 
-def _portable(value: Any) -> Any:
+def _portable(value: Any, root: Path | None = None) -> Any:
     """Reject callback content containing filesystem locations."""
 
     def check(item: Any) -> None:
@@ -47,8 +47,9 @@ def _portable(value: Any) -> Any:
         elif isinstance(item, list):
             for child in item:
                 check(child)
-        elif isinstance(item, str) and re.search(
-            r"(?:^|[\s=:'\"])(?:/[^/\s]|[A-Za-z]:[\\/]|\.\./|~/)", item
+        elif isinstance(item, str) and (
+            (root is not None and str(root) in item)
+            or re.search(r"(?:^|file://|[({<\s=:'\"])(?:/[^/\s]|[A-Za-z]:[\\/]|\.\./|~/)", item)
         ):
             raise _invalid([{"type": "unscoped_path", "loc": ["asset"]}])
 
@@ -70,6 +71,7 @@ class WorkbenchService:
             GuiConfig(runs_root=root / "runs", registry_path=root / "registry.sqlite"),
             discover_gui_extensions(**options),
         )
+        self.root = root.resolve()
         self.tool = tool
         self.descriptor, _, _ = self.workbench.resolve(tool.section, tool.name)
 
@@ -91,7 +93,7 @@ class WorkbenchService:
             "backends",
             "setup_warnings",
         )
-        return _portable({key: data[key] for key in keys})
+        return _portable({key: data[key] for key in keys}, self.root)
 
     def validate(self, values: dict[str, Any]) -> tuple[BaseConfig, dict[str, Any]]:
         """Use the standalone validators, preparation callbacks and scientific review."""
@@ -102,7 +104,7 @@ class WorkbenchService:
         settings = {}
         for spec in self.descriptor.settings:
             try:
-                _portable(config.get(spec.config_field))
+                _portable(config.get(spec.config_field), self.root)
                 settings[spec.config_field] = spec.describe(config)
             except (ValueError, TypeError, ImportError) as exc:
                 raise _invalid([{"type": "invalid_settings", "loc": [spec.config_field]}]) from exc
@@ -111,7 +113,7 @@ class WorkbenchService:
             review = adapter(cfg) if adapter else None
         except (ValueError, TypeError, ImportError) as exc:
             raise _invalid([{"type": "review_failed"}]) from exc
-        return cfg, _portable({"settings": settings, "review": review})
+        return cfg, _portable({"settings": settings, "review": review}, self.root)
 
     def prepared(self, config: BaseConfig, job: Job, review: dict[str, Any]) -> None:
         """Retain reviewed settings and run producer preparation before submission."""
