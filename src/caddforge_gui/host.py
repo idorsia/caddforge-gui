@@ -126,11 +126,24 @@ class WorkbenchService:
                 "id": editor.id,
                 "title": editor.title,
                 "version": 1,
-                "fields": list(editor.config_fields),
+                "fields": list(self._editor_fields()),
                 "sha256": hashlib.sha256(source.encode()).hexdigest(),
                 "sandbox": "allow-scripts",
             }
         return _portable(result, self.root)
+
+    def _editor_fields(self) -> tuple[str, ...]:
+        """Restrict portable patches to an explicit subset of standalone fields."""
+        (editor,) = self.descriptor.editors
+        fields = getattr(self.tool.plugin, "host_editor_fields", editor.config_fields)
+        if (
+            not isinstance(fields, tuple)
+            or not fields
+            or not all(isinstance(f, str) and f in editor.config_fields for f in fields)
+            or len(set(fields)) != len(fields)
+        ):
+            raise ValueError("Invalid portable editor fields")
+        return fields
 
     def editor_document(self) -> str:
         """Resolve only the producer-declared portable asset, never a client path."""
@@ -142,12 +155,11 @@ class WorkbenchService:
 
     def editor_start(self, config: BaseConfig) -> dict[str, Any]:
         """Expose declared fields or a producer-generated portable projection."""
-        (editor,) = self.descriptor.editors
         project = getattr(self.tool.plugin, "host_editor_state", None)
         values = (
             project(config)
             if project is not None
-            else config.model_dump(mode="json", include=set(editor.config_fields))
+            else config.model_dump(mode="json", include=set(self._editor_fields()))
         )
         return _portable(values, self.root)
 

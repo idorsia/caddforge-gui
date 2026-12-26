@@ -198,3 +198,10 @@ with a dedicated MessageChannel. Keep producer code out of the parent.
 A saved draft still needs explicit review and submission. For browser
 verification install Playwright and Chromium separately and run the
 browser test with `python -m pytest tests/test_editor_browser.py` using an installed GUI and editor-enabled Core. Set `CADDFORGE_CHROMIUM` to select a Chromium executable.
+
+Set `host_editor_fields` on a plugin to a nonempty tuple when the portable
+editor should edit only a subset of its standalone `config_fields`. For
+example, keep standalone file paths out of the portable patch and return
+only reviewed record selections. Each name must also be editable in the
+Host contract. The default projection follows this narrower scope. Custom
+state callbacks remain responsible for producing safe, path-free state.

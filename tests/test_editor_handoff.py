@@ -160,3 +160,19 @@ def test_invalid_callback(tmp_path: Path) -> None:
     result = client.call("catalog")
     tool = next(t for t in result["tools"] if t["id"] == "fixture/repeat")
     assert "missing:editor.v1" in tool["blockers"]["setup"]
+
+
+@pytest.mark.parametrize("fields", ["('copies',)", "('source',)", "()", "('copies','copies')"])
+def test_portable_subset(tmp_path: Path, fields: str) -> None:
+    client, _, _ = launch(tmp_path)
+    (tmp_path / "demo.py").write_text(
+        PRODUCER.replace('config_fields=("copies",)', 'config_fields=("copies","file_override")')
+        .replace('    copies:int=', '    file_override:str|None=None\n    copies:int=')
+        .replace('    host_editor_module=', f'    host_editor_fields={fields}\n    host_editor_module=')
+    )
+    tool = next(t for t in client.call("catalog")["tools"] if t["id"] == "fixture/repeat")
+    if fields == "('copies',)":
+        assert tool["workbench"]["editor"]["fields"] == ["copies"]
+        assert not tool["blockers"]["setup"]
+    else:
+        assert "missing:editor.v1" in tool["blockers"]["setup"]
