@@ -1033,3 +1033,15 @@ def test_external_provider_rejects_paths_and_preserves_field_errors(host, tmp_pa
     for message in ("file (/tmp/file.csv)", "file:///tmp/file.csv", f"embedded{tmp_path}/private"):
         with pytest.raises(ValidationError, match="unscoped_path"):
             _portable({"summary": message}, tmp_path)
+
+
+def test_host_settings_cannot_reopen_unreviewed_local_files(tmp_path, monkeypatch):
+    from caddforge_gui.host import _check_settings
+    from pydantic import ValidationError
+
+    monkeypatch.chdir(tmp_path)
+    settings = {"custom": ["default.xml"]}
+    _check_settings(settings, "options")
+    (tmp_path / "default.xml").write_text("<ForceField/>")
+    with pytest.raises(ValidationError, match="unscoped_path"):
+        _check_settings(settings, "options")

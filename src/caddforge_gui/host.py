@@ -58,6 +58,24 @@ def _portable(value: Any, root: Path | None = None) -> Any:
     return encoded
 
 
+def _check_settings(value: Any, field: str) -> None:
+    """Prevent local files from being interpreted as reviewed settings assets."""
+    if isinstance(value, dict):
+        for item in value.values():
+            _check_settings(item, field)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _check_settings(item, field)
+    elif isinstance(value, (str, Path)) and value:
+        try:
+            path = Path(value)
+            unsafe = path.is_absolute() or ".." in path.parts or path.is_file()
+        except (ValueError, OSError):
+            unsafe = True
+        if unsafe:
+            raise _invalid([{"type": "unscoped_path", "loc": [field]}])
+
+
 class WorkbenchService:
     """Bind one tool to an isolated host workspace without starting FastAPI."""
 
@@ -97,6 +115,8 @@ class WorkbenchService:
 
     def validate(self, values: dict[str, Any]) -> tuple[BaseConfig, dict[str, Any]]:
         """Use the standalone validators, preparation callbacks and scientific review."""
+        for spec in self.descriptor.settings:
+            _check_settings(values.get(spec.config_field), spec.config_field)
         cfg, errors = self.workbench.validate(self.tool.section, self.tool.name, values)
         if cfg is None or errors:
             raise _invalid(errors)
@@ -121,6 +141,8 @@ class WorkbenchService:
         values["__gui_settings_versions"] = {
             key: value["engine_version"] for key, value in review["settings"].items()
         }
+        for spec in self.descriptor.settings:
+            _check_settings(values.get(spec.config_field), spec.config_field)
         record_settings_versions(self.descriptor, values, job)
         job.metadata["gui_contract_version"] = self.descriptor.contract_version
         if self.descriptor.job_preparer:
