@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from inspect import signature
 from pathlib import Path
@@ -16,6 +17,7 @@ from pydantic import ValidationError
 from pydantic_core import PydanticCustomError
 
 from .config import GuiConfig
+from .scoped_editor import document
 from .workbench import Workbench, record_settings_versions
 
 
@@ -91,7 +93,7 @@ class WorkbenchService:
         )
         self.root = root.resolve()
         self.tool = tool
-        self.descriptor, _, _ = self.workbench.resolve(tool.section, tool.name)
+        self.descriptor, self.extension, _ = self.workbench.resolve(tool.section, tool.name)
 
     def describe(self) -> dict[str, Any]:
         """Expose presentation data only. Editor modules require separate handoff."""
@@ -111,7 +113,45 @@ class WorkbenchService:
             "backends",
             "setup_warnings",
         )
-        return _portable({key: data[key] for key in keys}, self.root)
+        result = {key: data[key] for key in keys}
+        spec = getattr(self.tool.plugin, "host_spec", None)
+        if "editor.v1" in getattr(getattr(spec, "setup", None), "required", ()):
+            source = self.editor_document()
+            (editor,) = self.descriptor.editors
+            result["editor"] = {
+                "id": editor.id,
+                "title": editor.title,
+                "version": 1,
+                "fields": list(editor.config_fields),
+                "sha256": hashlib.sha256(source.encode()).hexdigest(),
+                "sandbox": "allow-scripts",
+            }
+        return _portable(result, self.root)
+
+    def editor_document(self) -> str:
+        """Resolve only the producer-declared portable asset, never a client path."""
+        (editor,) = self.descriptor.editors
+        module = getattr(self.tool.plugin, "host_editor_module", None)
+        if not self.extension.frontend_dir or not isinstance(module, str):
+            raise ValueError("Missing portable editor")
+        return document(self.extension.frontend_dir, module, editor.title)
+
+    def editor_start(self, config: BaseConfig) -> dict[str, Any]:
+        """Expose declared fields or a producer-generated portable projection."""
+        (editor,) = self.descriptor.editors
+        project = getattr(self.tool.plugin, "host_editor_state", None)
+        values = (
+            project(config)
+            if project
+            else config.model_dump(mode="json", include=set(editor.config_fields))
+        )
+        return _portable(values, self.root)
+
+    def editor_save(self, config: BaseConfig, state: dict[str, Any]) -> dict[str, Any]:
+        """Normalize acknowledged state into a patch. Core checks scope and revalidates it."""
+        convert = getattr(self.tool.plugin, "host_editor_patch", None)
+        values = _portable(state, self.root)
+        return _portable(convert(config, values) if convert else values, self.root)
 
     def validate(self, values: dict[str, Any]) -> tuple[BaseConfig, dict[str, Any]]:
         """Use the standalone validators, preparation callbacks and scientific review."""
