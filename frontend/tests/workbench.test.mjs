@@ -10,7 +10,7 @@ const bundle=await build({stdin:{contents:`
 export * from './src/lib/extensions';
 export * from './src/pages/ToolCatalogPage';
 export * from './src/components/MolecularViewer';
-export * from './src/components/StructuredSettings';export * from './src/components/MatrixResults';export * from './src/components/PreparationSetup';export * from './src/components/StructureResults';export * from './src/components/ResultActions';export * from './src/lib/computeProfiles';export * from './src/components/InputAlternatives';export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults,resultCanvasGraph} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
+export * from './src/components/StructuredSettings';export * from './src/components/MatrixResults';export * from './src/components/PreparationSetup';export * from './src/components/StructureResults';export * from './src/components/ResultActions';export * from './src/lib/computeProfiles';export * from './src/components/InputAlternatives';export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {LigandMPNNEditor,updateLigandMPNNDraft} from './src/components/LigandMPNN';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults,resultCanvasGraph} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
 const entries=new Map();globalThis.window={__BASE_PATH__:'/caddforge'};
 globalThis.sessionStorage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value),removeItem:key=>entries.delete(key)};
 globalThis.localStorage=globalThis.sessionStorage;
@@ -691,4 +691,21 @@ test('the molecular viewer identifies previews separately from recorded artifact
    label:'Model',url:'/api/v1/artifacts/model',name:'example.cif',format:'mmcif'}}));
  assert.match(recorded,/Recorded structure coordinates/);
  assert.doesNotMatch(recorded,/Displayed coordinates/);
+});
+
+test('LigandMPNN selections are bound to their input and operation',()=>{
+ const before={bundle:'first.zip',residues:['A:21'],expected_sha256:'abcd',operation:'design',pack_side_chains:true};
+ const changed={...before,bundle:'second.zip'};
+ module.updateLigandMPNNDraft(before,changed);
+ assert.deepEqual(changed.residues,[]);
+ assert.equal(changed.expected_sha256,undefined);
+ const score={...before,operation:'score',variants:'variants.fa'};
+ module.updateLigandMPNNDraft(before,score);
+ assert.equal(score.pack_side_chains,false);
+ assert.deepEqual(score.residues,before.residues);
+ const design={...score,operation:'design'};
+ module.updateLigandMPNNDraft(score,design);
+ assert.equal(design.variants,undefined);
+ const html=renderToStaticMarkup(createElement(module.LigandMPNNEditor,{config:{},onChange(){}}));
+ assert.match(html,/coordinate file or prepared package/);
 });

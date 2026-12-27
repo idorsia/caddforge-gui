@@ -16,7 +16,8 @@ export type StructurePreview = {
 };
 
 /** Serialized scene updates prevent a slow earlier pose replacing a newer choice. */
-export function MolecularViewer({ row = null, structure: recorded, preview }: {
+export function MolecularViewer({ row = null, structure: recorded, preview, selection }: {
+    selection?: {atoms:Map<number,string>; ids:Set<string>; toggle:(id:string)=>void};
     preview?: StructurePreview;
     row?: ResultRow | null;
     structure?: {url:string;format:string;name:string;label:string};
@@ -40,6 +41,36 @@ export function MolecularViewer({ row = null, structure: recorded, preview }: {
             observer.observe(host.current);
         return () => { alive.current = false; generation.current++; observer.disconnect(); themeObserver.disconnect(); void queue.current.catch(() => { }).then(() => { viewer.current?.plugin.dispose(); viewer.current = null; }); };
     }, []);
+    const selectableScene = useRef<any>(null);
+    useEffect(() => {
+        const plugin = viewer.current?.plugin;
+        const structure = selectableScene.current;
+        if (!selection || !plugin || !structure || loadedKey !== sceneKey) return;
+        // mmCIF atom_site.id survives Mol* sorting and disambiguates assembly copies.
+        const residue = (unit:any, index:number) =>
+            selection.atoms.get(unit.model.atomicConformation.atomId.value(unit.elements[index]));
+        const elements = [];
+        for (const unit of structure.units) {
+            if (unit.kind !== 0) continue;
+            const indices = [];
+            for (let i=0; i<unit.elements.length; i++) {
+                if (selection.ids.has(residue(unit,i) || '')) indices.push(i);
+            }
+            if(indices.length) elements.push({unit, indices:Int32Array.from(indices)});
+        }
+        const selections = plugin.managers.interactivity.lociSelects;
+        selections.deselectAll();
+        if(elements.length) selections.select({loci:{kind:'element-loci',structure,elements}},false);
+        const subscription = plugin.behaviors.interaction.click.subscribe((event:any)=>{
+            const loci = event.current?.loci;
+            if (loci?.kind !== 'element-loci' || !loci.elements.length) return;
+            const {unit,indices} = loci.elements[0];
+            const first = typeof indices === 'number' ? indices | 0 : indices[0];
+            const id = residue(unit,first);
+            if (id) selection.toggle(id);
+        });
+        return ()=>subscription.unsubscribe();
+    }, [loadedKey,selection]);
     const alignment = Boolean(row?.alignment_id);
     const primary = structure || row?.scene?.candidate || row?.scene?.ligand;
     const loadingMessage = preview ? 'Loading molecular preview…' : structure ? 'Loading recorded structure…'
@@ -98,6 +129,7 @@ export function MolecularViewer({ row = null, structure: recorded, preview }: {
                 if (current !== generation.current || !alive.current)
                     return;
                 const scene = await combineSceneStructures(instance.plugin, molstarLibrary.current, sources);
+                selectableScene.current = scene.obj?.data;
                 const components = instance.plugin.managers.structure.component;
                 await components.setOptions({ ...components.state.options, hydrogens: hydrogens ? 'all' : 'hide-all' });
                 if (alignment) {
