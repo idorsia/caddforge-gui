@@ -133,6 +133,39 @@ def record_settings_versions(descriptor: GuiToolSpec, config: dict[str, Any], jo
         job.metadata["settings_versions"] = versions
 
 
+def _input_descriptors(extension, descriptor, tool, properties):
+    """Allow a plugin to narrow the previous-job picker for a single file input."""
+    providers = getattr(getattr(extension, "plugin", None), "previous_job_inputs", {}).get(
+        descriptor.tool_id, {}
+    )
+    inputs = [asdict(port) for port in getattr(tool.plugin, "input_ports", ())]
+    if set(providers) - {port["config_field"] for port in inputs}:
+        raise ValueError(f"Unknown previous-job input for {descriptor.tool_id}")
+    for port in inputs:
+        key = port["config_field"]
+        if key not in providers:
+            continue
+        provider = providers[key]
+        if provider is False:
+            port["previous_job"] = False
+            continue
+        endpoint = provider["endpoint"]
+        if not endpoint.replace("-", "_").isidentifier():
+            raise ValueError(f"Invalid previous-job endpoint for {descriptor.tool_id}:{key}")
+        linked = set(provider["linked_fields"])
+        if (
+            linked - properties.keys()
+            or linked & BaseConfig.model_fields.keys()
+            or linked & descriptor.fixed_fields.keys()
+        ):
+            raise ValueError(f"Invalid linked fields for {descriptor.tool_id}:{key}")
+        port["previous_job"] = {
+            **provider,
+            "endpoint": f"/api/v1/ext/{extension.plugin_id}/{endpoint}",
+        }
+    return inputs
+
+
 class Workbench:
     """Application-scoped tool contracts and durable submission coordinator."""
 
@@ -206,13 +239,24 @@ class Workbench:
             value = model_field.get_default(call_default_factory=True)
             if value is not PydanticUndefined:
                 defaults[field_name] = jsonable_encoder(value)
+        # Preset-controlled fields must remain unset until the user overrides them.
+        # Apply this only to a fresh schema draft, never to imports or user edits.
+        draft_defaults = getattr(getattr(extension, "plugin", None), "draft_defaults", None)
+        if callable(draft_defaults):
+            defaults = draft_defaults(descriptor.tool_id, defaults)
         defaults.pop("registry_path", None)
         defaults.pop("run_directory", None)
+        input_editor = getattr(getattr(extension, "plugin", None), "input_editors", {}).get(
+            descriptor.tool_id
+        )
+        if input_editor and not any(e.id == input_editor for e in descriptor.editors):
+            raise ValueError(f"Unknown input editor for {descriptor.tool_id}")
         editors = []
         for editor in descriptor.editors:
             editors.append(
                 {
                     **asdict(editor),
+                    **({"placement": "inputs"} if editor.id == input_editor else {}),
                     "module": self.config.base_path
                     + f"/static/ext/{extension.plugin_id}/{editor.module}",
                 }
@@ -244,7 +288,7 @@ class Workbench:
             ],
             "editors": editors,
             "backends": list(descriptor.backends),
-            "inputs": [asdict(port) for port in getattr(tool.plugin, "input_ports", ())],
+            "inputs": _input_descriptors(extension, descriptor, tool, properties),
             "outputs": [asdict(port) for port in getattr(tool.plugin, "output_ports", ())],
             "compute_fields": [
                 key

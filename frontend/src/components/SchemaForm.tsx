@@ -2,7 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { apiGet, apiPost } from '../lib/api';
 import { useResource } from '../lib/hooks';
 import { concrete, fieldLabel, resolveSchema, schemaDefault, variants } from '../lib/schema';
-import type { FieldError, Port, Schema } from '../lib/types';
+import type { ConfigData, FieldError, Port, PreviousJobInput, Schema } from '../lib/types';
 import { Icon } from './Icon';
 import { Button, Notice } from './WorkbenchUI';
 type Props = {
@@ -10,7 +10,8 @@ type Props = {
     schema: Schema;
     root: Schema;
     value: unknown;
-    onChange: (value: unknown) => void;
+    onChange: (value: unknown, linked?: ConfigData) => void;
+    fromJob?: boolean;
     required?: boolean;
     path?: Array<string | number>;
     errors?: FieldError[];
@@ -49,21 +50,70 @@ export function JsonEditor({ value, onChange, label, onBusy }: {
         }
     } }}/>{error && <small className="field-error" role="alert">{error}</small>}</>;
 }
-function ArtifactInput({kind,onChange}:{kind:string;onChange:(value:unknown)=>void}) {
-    const [search,setSearch]=useState(''),[query,setQuery]=useState('');
-    useEffect(()=>{const timer=setTimeout(()=>setQuery(search),250);return()=>clearTimeout(timer)},[search]);
-    const {data,error,loading}=useResource<{items:Array<{id:string;label:string;path:string}>;truncated?:boolean}>(`/api/v1/gui/artifacts?kind=${encodeURIComponent(kind)}&search=${encodeURIComponent(query)}`);
-    return <><input type="search" aria-label="Find a compatible job artifact" placeholder="Filter by job name or artifact filename…" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Select an artifact from a completed job" value="" onChange={e=>{const artifact=data?.items.find(a=>a.id===e.target.value);if(artifact)onChange(artifact.path)}}><option value="">{loading?'Loading compatible artifacts…':'Choose a completed job output'}</option>{data?.items.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select>{data?.truncated&&<small>Showing the first 200 matches. Refine the filter to find a specific artifact.</small>}{error&&<small className="field-error">{error}</small>}{data&&!data.items.length&&<small>No compatible published outputs were found in recent completed jobs.</small>}</>;
-}
-export function PathInput({ value, onChange, label, kind = 'file', multiple = false, onBusy }: {
+type JobArtifact = { id: string; label: string; path: string };
+
+function ArtifactInput({kind, provider, value, busy, onSelect}: {
+    kind: string;
+    provider?: PreviousJobInput;
     value: unknown;
-    onChange: (value: unknown) => void;
+    busy: boolean;
+    onSelect: (item: JobArtifact) => void;
+}) {
+    const [search, setSearch] = useState('');
+    const [{query, offset}, setPage] = useState({query: '', offset: 0});
+    useEffect(() => {
+        const timer = setTimeout(() => setPage({query: search, offset: 0}), 250);
+        return () => clearTimeout(timer);
+    }, [search]);
+    const pageSize = 100;
+    const params = new URLSearchParams({search: query});
+    if (provider) {
+        params.set('offset', String(offset));
+        params.set('limit', String(pageSize));
+    } else params.set('kind', kind);
+    const {data, error, loading} = useResource<{items: JobArtifact[]; truncated?: boolean}>(
+        (provider?.endpoint ?? '/api/v1/gui/artifacts') + '?' + params
+    );
+    const pending = busy || loading || query !== search;
+    const selected = provider && data?.items.find(a => a.path === value);
+    return <>
+        <input type="search" aria-label={provider ? 'Find a ' + provider.label.toLowerCase() : 'Find a compatible job artifact'}
+            placeholder={provider?.search_hint ?? 'Filter by job name or artifact filename…'}
+            disabled={busy} value={search} onChange={e => setSearch(e.target.value)}/>
+        <select aria-label={provider?.label ?? 'Select an artifact from a completed job'}
+            value={selected?.id ?? ''} disabled={pending || !!error} onChange={e => {
+                const artifact = data?.items.find(a => a.id === e.target.value);
+                if (artifact) onSelect(artifact);
+            }}>
+            <option value="" disabled={!!provider}>{loading ? 'Loading…' : provider
+                ? 'Choose a ' + provider.label.toLowerCase() : 'Choose a completed job output'}</option>
+            {data?.items.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+        </select>
+        {provider && (!!offset || data?.truncated) && <div className="flex">
+            <Button kind="sm quiet" disabled={pending || !offset}
+                onClick={() => setPage({query, offset: offset - pageSize})}>Previous</Button>
+            <Button kind="sm quiet" disabled={pending || !data?.truncated}
+                onClick={() => setPage({query, offset: offset + pageSize})}>Next</Button>
+        </div>}
+        {!provider && data?.truncated && <small>Showing the first 200 matches. Refine the filter to find a specific artifact.</small>}
+        {error && <small role="alert" className="field-error">{error}</small>}
+        {!pending && !error && !data?.items.length && <small role="status">{provider
+            ? query ? 'No matching entries.' : 'No compatible downloads found.'
+            : 'No compatible published outputs were found in recent completed jobs.'}</small>}
+    </>;
+}
+export function PathInput({ value, onChange, label, kind = 'file', multiple = false, onBusy, port, fromJob }: {
+    value: unknown;
+    onChange: Props['onChange'];
+    port?: Port;
+    fromJob?: boolean;
     label: string;
     kind?: string;
     multiple?: boolean;
     onBusy?: (busy: boolean) => void;
 }) {
-    const [mode, setMode] = useState('path');
+    const provider = port?.previous_job;
+    const [mode, setMode] = useState(provider && fromJob && value ? 'artifact' : 'path');
     const [busy, setBusy] = useState(false);
     const [dragging, setDragging] = useState(false);
     const [error, setError] = useState('');
@@ -79,6 +129,28 @@ export function PathInput({ value, onChange, label, kind = 'file', multiple = fa
 
     const updatePaths = (added: string[]) => {
         onChange(multiple ? [...new Set([...paths, ...added])] : added[0]);
+    };
+    const selectArtifact = async (item: JobArtifact) => {
+        if (!provider || !port) return updatePaths([item.path]);
+        if (controller.current) return;
+        const operation = new AbortController();
+        controller.current = operation;
+        setBusy(true);
+        onBusy?.(true);
+        setError('');
+        try {
+            const {config} = await apiGet<{config: ConfigData}>(
+                provider.endpoint + '/' + encodeURIComponent(item.id), {signal: operation.signal}
+            );
+            if (config[port.config_field] !== item.path) throw new Error('The selected output has changed. Refresh and try again.');
+            if (!operation.signal.aborted) onChange(item.path, config);
+        } catch (e) {
+            if (!operation.signal.aborted) setError((e as Error).message);
+        } finally {
+            controller.current = null;
+            if (!operation.signal.aborted) setBusy(false);
+            onBusy?.(false);
+        }
     };
     const upload = async (files: FileList) => {
         if (!files.length || controller.current) return;
@@ -114,6 +186,7 @@ export function PathInput({ value, onChange, label, kind = 'file', multiple = fa
     return <div className="path-input">
         <div className="input-tabs" role="group" aria-label={`${label} source`}>
             {[['path', 'Server path'], ['upload', 'Upload'], ['artifact', 'Previous job']].map(([id, title]) =>
+                id === 'artifact' && provider === false ? null :
                 <button type="button" key={id} className={mode === id ? 'active' : ''}
                     aria-pressed={mode === id} disabled={busy} onClick={() => {setMode(id); setError('');}}>
                     {title}
@@ -127,7 +200,9 @@ export function PathInput({ value, onChange, label, kind = 'file', multiple = fa
                 }} placeholder="One server path per line"/>
             : <input aria-label={`${label} server path`} value={String(value ?? '')}
                 onChange={event => onChange(event.target.value || undefined)} placeholder="/path/on/server/…"/>)}
-        {mode === 'artifact' && <ArtifactInput kind={kind} onChange={path => updatePaths([String(path)])}/>}
+        {mode === 'artifact' && <ArtifactInput kind={kind} provider={provider || undefined}
+            busy={busy} value={fromJob ? value : undefined} onSelect={item => void selectArtifact(item)}/>}
+        {mode === 'artifact' && busy && <small role="status">Verifying selected output…</small>}
         {mode === 'upload' && <div className={`upload-box ${dragging ? 'dragging' : ''}`}
             onDragOver={event => {event.preventDefault(); if (!busy) setDragging(true);}}
             onDragLeave={event => {
@@ -189,7 +264,7 @@ function FieldHelp({label, text}: {label: string; text: string}) {
     </div>;
 }
 
-export function SchemaField({ name, schema, root, value, onChange, required = false, path = [name], errors = [], port: declaredPort, ports = [], onBusy }: Props) {
+export function SchemaField({ name, schema, root, value, onChange, required = false, path = [name], errors = [], port: declaredPort, ports = [], onBusy, fromJob }: Props) {
     const selector = path.filter(p => typeof p === 'string').join('.');
     const port = declaredPort || ports.find(p => (p.runtime_selector || p.config_field).replace(/\[\]/g, '') === selector);
     const generated = useId(), id = `config-${generated.replace(/:/g, '')}`;
@@ -247,7 +322,8 @@ export function SchemaField({ name, schema, root, value, onChange, required = fa
             return <div className="array-field">{items.map((entry, index) => <div className="array-item" key={index}><SchemaField name={`${name} ${index + 1}`} schema={selected.prefixItems?.[index] || item} root={root} value={entry} path={[...path, index]} errors={errors} ports={ports} onChange={v => onChange(items.map((old, i) => i === index ? v : old))} onBusy={onBusy}/><Button icon="trash" kind="sm quiet" aria-label={`Remove ${label} item ${index + 1}`} onClick={() => onChange(items.filter((_, i) => i !== index))}/></div>)}<Button icon="plus" kind="sm" disabled={Boolean(selected.prefixItems && items.length >= selected.prefixItems.length)} onClick={() => onChange([...items, schemaDefault(selected.prefixItems?.[items.length] || item, root)])}>Add item</Button></div>;
         }
         if (port && selected.format === 'path')
-            return <PathInput value={value} onChange={onChange} kind={port.kind} label={label} onBusy={onBusy}/>;
+            return <PathInput value={value} onChange={onChange} kind={port.kind} label={label}
+                port={port} fromJob={fromJob} onBusy={onBusy}/>;
         if (selected.type === 'integer' || selected.type === 'number')
             return <input id={id} type="number" step={selected.type === 'integer' ? '1' : 'any'} min={selected.minimum ?? selected.exclusiveMinimum} max={selected.maximum ?? selected.exclusiveMaximum} value={value === null || value === undefined ? '' : String(value)} placeholder={selected.default === undefined ? 'Optional' : String(selected.default)} onChange={e => onChange(e.target.value === '' ? undefined : Number(e.target.value))}/>;
         if (selected.type === 'string' || selected.format === 'path')

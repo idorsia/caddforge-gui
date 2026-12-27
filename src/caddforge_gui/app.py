@@ -819,6 +819,16 @@ def create_app(config: GuiConfig) -> FastAPI:
                             "export": item.export,
                             "icon": item.icon,
                             "order": item.order,
+                            **(
+                                {"show_in_workspace": False}
+                                if item.module == "catalog" and getattr(ext.plugin, "catalog_in_workspace", True) is False
+                                else {}
+                            ),
+                            **(
+                                {"catalog_groups": ext.plugin.catalog_groups}
+                                if item.module == "catalog" and getattr(ext.plugin, "catalog_groups", None)
+                                else {}
+                            ),
                         }
                         for item in ext.nav_items
                     ],

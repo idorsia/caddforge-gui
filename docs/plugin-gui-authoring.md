@@ -51,6 +51,64 @@ follower, molecular renderer, or React dependency is needed. Existing extension 
 remain available through the [legacy runtime](plugin-gui-legacy.md); new tools use the
 host-owned flow.
 
+### Optional workspace tab
+
+To expose a filtered tool catalog in the main navigation, declare a
+`GuiNavItem` on the extension. For example, the Structure extension uses
+
+```python
+from caddforge.gui import GuiNavItem
+
+plugin_id = "structure"
+remote_entry = None
+nav_items = [
+    GuiNavItem("/structure", "Structure", module="catalog", icon="molecule")
+]
+```
+
+The catalog marker selects native navigation. The path must be
+`/<plugin_id>`, and the extension must expose at least one visible tool in
+that section. Built-in paths are reserved. The host uses the existing tool
+order, category, icon and title for each card. Select an icon from
+`frontend/src/components/Icon.tsx`. The optional `order` controls tab order.
+
+The tab and **Tools** share one job builder, draft per tool, and result
+history in **Jobs**. The tab stays selected during setup. The first Back
+action leads to the section's catalog. The host handles authentication and
+any URL prefix. Older hosts without native catalog navigation still expose
+the tools through **Tools**.
+
+Set `catalog_in_workspace = False` on an extension to keep the grouped
+catalog URL and show its categories in **Tools** without a separate sidebar
+entry. In that case **Tools** remains active during setup. Structure uses
+this setting.
+
+### Group a workspace by task
+
+An extension can set `catalog_groups` on the same object that declares
+`nav_items`. Each key matches a `GuiToolSpec.category` in this section.
+The Workbench displays tabs in declaration order, skips empty groups and
+appends any other installed categories. For example, a plugin named
+`example` could declare the following layout.
+
+```python
+catalog_groups = {
+    "Import": {"summary": "Find and download a dataset."},
+    "Analysis": {
+        "summary": "Compare samples or inspect individual records.",
+        "featured": ["example/compare", "example/inspect"],
+    },
+}
+```
+
+The optional `featured` list identifies the cards to display immediately.
+Cards and Quick Start follow the order of the tool declarations. Other
+cards in that category appear under **More tools** in the workspace and
+in **Tools**. Searching includes these cards automatically. Omitting
+`featured` shows every card. A plugin can only group its own tools, even
+when another plugin uses the same category. The standard **Tools** page
+retains **All tools** and its category filters.
+
 ## Configuration and setup
 
 Every tool uses **Inputs → Method → Compute → Review**. File inputs come from its
@@ -59,6 +117,39 @@ selectors such as `complexes[].protein_pdb`. Artifact kinds drive the compatible
 previous-job output picker. Exact paths remain visible. Files can also be uploaded
 or selected by server path. Uploads are copied into the registered job before execution.
 
+### Scope a previous-job picker
+
+For a single path input, an extension can narrow **Previous job** to a
+specific set of outputs and fill matching evidence in the same draft change.
+Declare `previous_job_inputs` on the extension, keyed by tool ID and input
+configuration field. A field set to `False` keeps only server path and upload.
+
+```python
+previous_job_inputs = {
+    "example/inspect": {
+        "source": {
+            "endpoint": "downloads",
+            "label": "Downloaded structure",
+            "search_hint": "Filter by ID or job name…",
+            "linked_fields": ("source_record", "expected_sha256"),
+        },
+        "source_record": False,
+    },
+}
+```
+
+Implement two authenticated routes in the same extension. A GET on
+`/downloads` accepts `search`, `offset` and `limit`. Return `items` with
+`id`, `label` and `path`, plus a boolean `truncated` for the next page.
+A GET on `/downloads/{id}` returns `{"config": {...}}`. Resolve the opaque ID
+against a completed job and verify the published files on the server. Include
+the selected path, any linked fields and `__gui_source_job_ids` for retention.
+The host checks that the resolved path matches the choice. It copies only
+declared linked fields and resets any omitted companions to their tool defaults.
+Replacing that file with a local one clears the job link and its companions.
+
+### Schema controls
+
 The host generates controls from `config_cls.model_json_schema()` and obtains actual
 model defaults, including factories. Required fields without defaults stay empty.
 Examples and CLI templates are not defaults. All fields remain accessible, including
@@ -66,6 +157,12 @@ inherited backend fields, nested objects, lists, dictionaries, nullable values, 
 explicit `false` and `0`. Free-form dictionaries use a JSON editor that blocks
 continuation while its value is invalid. The server validates using the original
 Pydantic model and returns field locations; client controls are presentation aids.
+
+If a preset governs nested defaults, the extension can implement
+`draft_defaults(tool_id, defaults)`. Return the initial defaults for that
+tool with preset-controlled switches unset. The host calls this hook when
+building the descriptor, before merging a saved draft or imported settings.
+Pass unrelated tools through unchanged. Explicit user choices always win.
 
 Preserve case-sensitive unit symbols in labels (`ns`, `ps`, `fs`, `nm`, `kJ/mol`,
 `mM`). The shared renderer corrects title-cased autogenerated labels using original
@@ -263,6 +360,15 @@ GuiEditorSpec("network", "Network", "workbench_network.js",
               config_fields=("existing_network_path",))
 ```
 
+When the editor is the input selector itself, an extension can place it on
+**Inputs** using a mapping from tool ID to declared editor ID on the extension
+class. For example, `input_editors = {"demo/search": "entry-picker"}` mounts
+`entry-picker` on the first step. The host keeps the other input controls
+and omits the separate editor step. Leave this mapping empty to keep the
+usual editor step between Inputs and Method. Keep the editor ID distinct
+from the standard step names. Validation, compute and submission stay with
+the host.
+
 ```js
 export function mount(host, context) {
   // context.config: current draft
@@ -271,6 +377,7 @@ export function mount(host, context) {
   // context.errors: model validation errors
   // context.signal: aborted when this editor unmounts
   // context.ui: shared plugin_uikit.js primitives
+  // context.createStructureViewer(preview): host-managed Mol* panel
   // context.setBusy(boolean): balance each asynchronous operation
   // context.setDirty(boolean, patch?): commit reviewed draft fields and dirty state together
   // context.goToInputs(): return to source selection
@@ -280,6 +387,32 @@ export function mount(host, context) {
   };
 }
 ```
+
+An editor with a small set of reviewed coordinates can use the same
+Mol* component as Results. Append the returned element inside the editor
+host immediately. Use the API response for the selected record and
+check it still belongs to the current draft before showing it.
+
+```js
+if (context.createStructureViewer) {
+  host.append(context.createStructureViewer({
+    title: "Selected residue",
+    description: "Original coordinates from the inspection.",
+    structures: [
+      {label: "Environment", mmcif: data.mmcif},
+      {label: "Residue", mmcif: data.focus},
+    ],
+    showHydrogens: false,
+  }));
+}
+```
+
+Each view needs a nonempty mmCIF string. The viewer displays one view
+at a time in its supplied coordinate frame. Switching views, toggling
+hydrogens and downloading the displayed coordinates leave the draft
+unchanged. Removing the element or navigating away releases the viewer.
+Hosts without this optional editor capability can continue to use the
+editor's tables and other controls.
 
 Retain an unsaved editor draft locally if a user leaves the step. The reserved
 `__gui_editor_state` draft field carries dirty flags; it is checked and stripped before

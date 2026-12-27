@@ -6,7 +6,11 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 // Exercise shipped TypeScript and React controls directly, without test-only copies.
-const bundle=await build({stdin:{contents:`export * from './src/components/StructuredSettings';export * from './src/components/MatrixResults';export * from './src/components/PreparationSetup';export * from './src/components/StructureResults';export * from './src/components/ResultActions';export * from './src/lib/computeProfiles';export * from './src/components/InputAlternatives';export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults,resultCanvasGraph} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
+const bundle=await build({stdin:{contents:`
+export * from './src/lib/extensions';
+export * from './src/pages/ToolCatalogPage';
+export * from './src/components/MolecularViewer';
+export * from './src/components/StructuredSettings';export * from './src/components/MatrixResults';export * from './src/components/PreparationSetup';export * from './src/components/StructureResults';export * from './src/components/ResultActions';export * from './src/lib/computeProfiles';export * from './src/components/InputAlternatives';export {ExportDetails} from './src/components/ExportPanel';export * from './src/components/SeriesChart';export * from './src/lib/series';export * from './src/lib/ids';export * from './src/lib/theme';export * from './src/lib/molecular';export * from './src/lib/progress';export {ProgressReport} from './src/components/ProgressReport';export {JobCancelButton} from './src/components/JobCancelButton';export {DeleteJobButton,deleteJob} from './src/components/DeleteJobButton';export * from './src/lib/schema';export * from './src/lib/api';export * from './src/components/SchemaForm';export * from './src/components/WorkbenchUI';export {saveDraft,loadDraft,clearDraft} from './src/pages/JobBuilderPage';export {NetworkResults,resultCanvasGraph} from './src/components/AnalysisViews';export {renderToStaticMarkup} from 'react-dom/server';export {createElement} from 'react';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'cjs'});
 const entries=new Map();globalThis.window={__BASE_PATH__:'/caddforge'};
 globalThis.sessionStorage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value),removeItem:key=>entries.delete(key)};
 globalThis.localStorage=globalThis.sessionStorage;
@@ -592,4 +596,99 @@ test('coupled schedules preserve the declared column count',()=>{
   assert.equal((html.match(/<polyline/g)||[]).length,width);
   assert.equal((html.match(/type="number"/g)||[]).length,2*width);
  }
+});
+
+test('a linked job input only changes its declared fields and clears stale companions', () => {
+ const {inputPatch}=module;
+ const port={config_field:'source',kind:'file',previous_job:{endpoint:'/api/v1/ext/demo/downloads',
+   label:'Downloaded structure',search_hint:'Find by ID',linked_fields:['receipt','digest','selection','kind','pae']}};
+ const defaults={receipt:null,digest:null,selection:{},kind:'experimental',pae:null};
+ const previous={source:'model.cif',receipt:'model.json',pae:'pae.json',digest:'old',kind:'predicted',
+   selection:{chains:['A']},__gui_source_job_ids:['old-job'],backend:'slurm'};
+ const result={source:'new.cif',receipt:'new.json',digest:'new',__gui_source_job_ids:['new-job'],backend:'local'};
+ const next=inputPatch('source',result.source,port,previous,defaults,result);
+ assert.deepEqual(next,{...defaults,source:'new.cif',receipt:'new.json',digest:'new',__gui_source_job_ids:['new-job']});
+ assert.equal({...previous,...next}.backend,'slurm');
+ assert.deepEqual(inputPatch('source','local.pdb',port,next,defaults),
+   {...defaults,source:'local.pdb',__gui_source_job_ids:[]});
+ assert.deepEqual(inputPatch('source','local2.pdb',port,{...defaults,kind:'modelled'},defaults),{source:'local2.pdb'});
+ assert.deepEqual(inputPatch('source','x.pdb',undefined,previous,defaults),{source:'x.pdb'});
+ const schema={type:'string',format:'path'};
+ const field=(p,fromJob=false)=>renderToStaticMarkup(createElement(SchemaField,{
+   name:'source',schema,root:schema,value:'new.cif',port:p,fromJob,onChange(){}
+ }));
+ assert.match(field(port,true),/aria-label="Downloaded structure"/);
+ assert.match(field(port),/Previous job/);
+ assert.match(field(port),/Upload/);
+ assert.match(field(port),/Server path/);
+ assert.doesNotMatch(field({...port,previous_job:false}),/Previous job/);
+});
+
+test('a native workspace needs a matching installed extension and visible tools', () => {
+ const {catalogTabs,catalogShortcuts}=module;
+ const tab={path:'/structure',label:'Structure',module:'catalog',icon:'molecule'};
+ const ext={plugin_id:'structure',nav_items:[tab],remote_entry:null};
+ const inspect={tool_id:'structure/inspect'}, prepare={tool_id:'structure/prepare'};
+ const md={tool_id:'md/fix-structure'}, prefix={tool_id:'structure-other/model'};
+ const tools=[inspect,prepare,md,prefix];
+ assert.deepEqual(catalogTabs([],tools),[]);
+ assert.deepEqual(catalogTabs([ext],[md,prefix]),[]);
+ assert.deepEqual(catalogTabs([{...ext,remote_entry:'/static/remote.js'}],tools),[]);
+ for (const item of [{module:'default'},{label:' '},{path:'/jobs'},{path:'/structure/inspect'}]) {
+   assert.deepEqual(catalogTabs([{...ext,nav_items:[{...tab,...item}]}],tools),[]);
+ }
+ const jobs={plugin_id:'jobs',nav_items:[{...tab,path:'/jobs'}]};
+ assert.deepEqual(catalogTabs([jobs],[{tool_id:'jobs/run'}]),[]);
+ const second={path:'/another',module:'catalog',label:'Another',order:5};
+ assert.deepEqual(catalogTabs([ext,ext,{plugin_id:'another',nav_items:[second]}],
+   [...tools,{tool_id:'another/run'}]),[second,tab]);
+ assert.deepEqual(catalogShortcuts(tools,[]),tools);
+ assert.deepEqual(catalogShortcuts(tools,[tab]),[md,prefix,inspect,prepare]);
+ assert.deepEqual(catalogShortcuts(tools,[tab],tab),[inspect,prepare]);
+});
+
+test('workspace categories and specialist lists apply only to their own tools', () => {
+ const {catalogCategories,secondaryTools,catalogShortcuts}=module;
+ const tab={path:'/structure',catalog_groups:{
+   'Folding & co-folding':{},'Structure preparation':{featured:['structure/prepare']},'Missing':{}
+ }};
+ const prepare={tool_id:'structure/prepare',category:'Structure preparation'};
+ const specialist={tool_id:'structure/derive',category:prepare.category};
+ const md={tool_id:'md/fix-structure',category:prepare.category};
+ const other={tool_id:'structure-other/check',category:prepare.category};
+ const fold={tool_id:'structure/databases',category:'Folding & co-folding'};
+ const future={tool_id:'structure/new',category:'Future'};
+ const tools=[md,other,specialist,prepare,fold,future];
+ assert.deepEqual(catalogCategories(tools,tab),[fold.category,prepare.category,future.category]);
+ assert.deepEqual(catalogCategories(tools,{path:'/structure'}),[]);
+ assert.deepEqual([...secondaryTools(tools,[tab])],[specialist.tool_id]);
+ assert.deepEqual(catalogShortcuts(tools,[tab],tab,fold.category),[fold]);
+});
+
+test('the native tab and all-tools page share the same saved draft and controls', () => {
+ const tool={tool_id:'structure/inspect',title:'Inspect structure',category:'Structure preparation',icon:'eye',description:'Review the model.'};
+ const page=title=>renderToStaticMarkup(createElement(module.ToolCatalogPage,{tools:[tool],title,onNavigate(){}}));
+ assert.match(page('Structure'),/<h1>Structure<\/h1>/);
+ assert.match(page('Structure'),/aria-pressed="true">All tools/);
+ assert.match(page('Structure'),/>\s*Configure</);
+ saveDraft(tool.tool_id,{job_name:'same job'},'shared-intent','shared-draft');
+ assert.match(page('Structure'),/>\s*Continue draft</);
+ assert.match(page(),/<h1>Choose a tool<\/h1>/);
+ assert.match(page(),/>\s*Continue draft</);
+ module.clearDraft(tool.tool_id,'shared-intent');
+});
+
+test('the molecular viewer identifies previews separately from recorded artifacts', () => {
+ const preview={title:'Site A:2',description:'Proposed changes only',showHydrogens:true,
+   structures:[{label:'Parent',mmcif:'data_original'},{label:'Proposal',mmcif:'data_proposed'}]};
+ const html=renderToStaticMarkup(createElement(module.MolecularViewer,{preview}));
+ assert.match(html,/aria-label="Displayed coordinates"/);
+ assert.match(html,/>Proposal</);
+ assert.match(html,/Proposed changes only/);
+ assert.match(html,/type="checkbox" checked=""/);
+ assert.doesNotMatch(html,/data_original|data_proposed|Recorded structure coordinates|iframe/);
+ const recorded=renderToStaticMarkup(createElement(module.MolecularViewer,{structure:{
+   label:'Model',url:'/api/v1/artifacts/model',name:'example.cif',format:'mmcif'}}));
+ assert.match(recorded,/Recorded structure coordinates/);
+ assert.doesNotMatch(recorded,/Displayed coordinates/);
 });

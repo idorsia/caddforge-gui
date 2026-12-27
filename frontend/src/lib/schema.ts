@@ -1,4 +1,4 @@
-import type { Schema } from './types';
+import type { ConfigData, Port, Schema } from './types';
 export function resolveSchema(schema: Schema, root: Schema): Schema {
     if (schema.$ref) {
         const parts = schema.$ref.replace(/^#\//, '').split('/').map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
@@ -72,4 +72,20 @@ export function configYaml(value: unknown, indent = 0): string {
 /** Conditions affect presentation only; do not mutate or discard draft values. */
 export function fieldGroupVisible(group: {show_when?: Record<string, unknown>}, config: Record<string, unknown>): boolean {
     return Object.entries(group.show_when || {}).every(([key, value]) => (config[key] ?? null) === value);
+}
+
+/** Replace a selected artifact and its verified companions as one draft change. */
+export function inputPatch(key: string, value: unknown, port: Port | undefined, current: ConfigData,
+    defaults: ConfigData, resolved?: ConfigData): ConfigData {
+    const provider = port?.previous_job;
+    const patch: ConfigData = {[key]: value};
+    if (!provider) return patch;
+    // Switching away from a job must not reuse its checksum, selections or evidence.
+    const linked = Array.isArray(current.__gui_source_job_ids) && current.__gui_source_job_ids.length > 0;
+    if (!resolved && (!linked || current[key] === value)) return patch;
+    for (const field of provider.linked_fields) {
+        patch[field] = resolved && Object.hasOwn(resolved, field) ? resolved[field] : defaults[field];
+    }
+    patch.__gui_source_job_ids = resolved?.__gui_source_job_ids ?? [];
+    return patch;
 }

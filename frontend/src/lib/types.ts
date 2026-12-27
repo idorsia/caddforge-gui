@@ -42,11 +42,18 @@ export type ToolCard = {
     contract_version: number;
 };
 export type EditorSpec = {
+    placement?: 'inputs';
     id: string;
     title: string;
     module: string;
     export: string;
     config_fields: string[];
+};
+export type PreviousJobInput = {
+    endpoint: string;
+    label: string;
+    search_hint: string;
+    linked_fields: string[];
 };
 export type Port = {
     name: string;
@@ -55,6 +62,7 @@ export type Port = {
     required: boolean;
     description?: string;
     runtime_selector?: string;
+    previous_job?: PreviousJobInput | false;
 };
 export type ToolDescriptor = ToolCard & {
     orchestration_schema?: Schema;
