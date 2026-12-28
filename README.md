@@ -13,8 +13,8 @@ FastAPI server that hosts the CADDForge GUI and REST/SSE API.
 
 Install the Structure plugin in the same Python environment as this GUI build.
 Restart your usual Workbench with its existing configuration. Open **Tools**.
-Choose **Folding & co-folding** for database downloads and predictions,
-or **Structure preparation** for the PDB tools, preparation,
+Choose **Folding & co-folding** for database downloads, predictions
+and LigandMPNN, or **Structure preparation** for the PDB tools, preparation,
 validation and alignment. **More tools** reveals specialist tasks. Search
 includes those tasks even when the list is closed. In **Inspect Structure**,
 choose **Previous job** to select a downloaded entry with its source record.
