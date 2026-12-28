@@ -109,6 +109,111 @@ def host(tmp_path, monkeypatch):
     return Workbench(config, [extension]), tool
 
 
+def test_native_catalog_in_the_installed_workbench(host, monkeypatch):
+    """The native tab, builder and global catalog share one authenticated session."""
+    import os
+    from dataclasses import replace
+    from urllib.parse import urlsplit
+
+    browser_api = pytest.importorskip("playwright.sync_api")
+    from caddforge.gui import GuiNavItem
+    from fastapi.testclient import TestClient
+
+    from caddforge_gui.app import create_app
+
+    workbench, _ = host
+    example_spec, extension = workbench.tools["demo/example"]
+    tab = GuiNavItem("/demo", "Demo", module="catalog", icon="molecule")
+    groups = {
+        "First": {"summary": "A first step"},
+        "Second": {"featured": ["demo/example"]},
+    }
+    specs = (
+        replace(example_spec, category="Second"),
+        GuiToolSpec("demo/extra", "Extra", "A specialist tool", category="Second"),
+        GuiToolSpec("demo/start", "Start", "Begin a job", category="First"),
+    )
+    plugin = SimpleNamespace(catalog_groups=groups)
+    monkeypatch.setattr(
+        "caddforge_gui.app.discover_gui_extensions",
+        lambda: [replace(extension, nav_items=[tab], plugin=plugin, tools=specs)],
+    )
+    config = replace(workbench.config, base_path="/lab", auth_mode="token", auth_token="sample")
+    client = TestClient(create_app(config))
+    errors = []
+
+    def serve(route):
+        # Route browser requests to the installed app without opening a socket.
+        request = route.request
+        path = urlsplit(request.url).path
+        if path == "/lab/api/v1/jobs-stream":
+            route.fulfill(content_type="text/event-stream", body=": heartbeat\n\n")
+            return
+        headers = {"authorization": request.headers.get("authorization", "")}
+        response = client.get(path, headers=headers)
+        route.fulfill(
+            status=response.status_code,
+            content_type=response.headers["content-type"],
+            body=response.content,
+        )
+
+    with browser_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("CADDFORGE_CHROMIUM"))
+        page = browser.new_page()
+        page.set_default_timeout(10000)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route("**/*", serve)
+        page.goto("http://localhost/lab/settings")
+        expect = browser_api.expect
+        nav = page.get_by_role("navigation", name="Workspace")
+        demo = nav.get_by_role("button", name="Demo")
+        expect(demo).to_have_count(0)
+        page.get_by_label("API token").fill("sample")
+        page.get_by_role("button", name="Apply connection settings").click()
+        demo.click()
+        assert page.url == "http://localhost/lab/demo"
+        page.reload()
+        expect(page.get_by_role("heading", name="Demo", exact=True)).to_be_visible()
+        expect(page.get_by_role("tab")).to_have_count(2)
+        expect(page.get_by_role("button", name="All tools")).to_have_count(0)
+        first = page.get_by_role("tab", name="First")
+        second = page.get_by_role("tab", name="Second")
+        expect(first).to_have_attribute("aria-selected", "true")
+        expect(page.locator(".tool-card:visible")).to_have_count(1)
+        first.press("ArrowRight")
+        expect(second).to_be_focused()
+        expect(second).to_have_attribute("aria-selected", "true")
+        expect(page.locator(".tool-card:visible")).to_have_count(1)
+        extra = page.get_by_role("region", name="Extra", exact=True)
+        page.locator(".catalog-more summary").click()
+        expect(extra).to_be_visible()
+        page.locator(".catalog-more summary").click()
+        expect(extra).to_have_count(0)
+        search = page.get_by_role("searchbox", name="Search tools")
+        search.fill("specialist")
+        expect(extra).to_be_visible()
+        search.fill("Begin")
+        page.get_by_role("button", name="See matches in First").click()
+        expect(page.get_by_role("region", name="Start", exact=True)).to_be_visible()
+        search.fill("")
+        second.click()
+        example = page.get_by_role("region", name="Example", exact=True)
+        example.get_by_role("button", name="Configure").click()
+        expect(demo).to_have_attribute("aria-current", "page")
+        page.get_by_label("Job name", exact=True).fill("Shared draft")
+        page.get_by_role("button", name="Demo tools").click()
+        expect(page.get_by_role("heading", name="Demo", exact=True)).to_be_visible()
+        expect(second).to_have_attribute("aria-selected", "true")
+        nav.get_by_role("button", name="Tools", exact=True).click()
+        expect(page.get_by_role("heading", name="Choose a tool")).to_be_visible()
+        expect(page.get_by_role("button", name="All tools")).to_have_attribute("aria-pressed", "true")
+        example.get_by_role("button", name="Continue draft").click()
+        expect(page.get_by_label("Job name", exact=True)).to_have_value("Shared draft")
+        assert len(page.context.pages) == len(page.frames) == 1
+        assert not errors
+        browser.close()
+
+
 def test_schema_defaults_validation_and_owned_paths(host, tmp_path):
     workbench, _ = host
     descriptor = workbench.descriptor("demo", "example")
@@ -497,6 +602,59 @@ def test_configuration_import_and_dirty_editor_checks(host):
         parse_configuration("[1,2,3]")
     with pytest.raises(HTTPException):
         parse_configuration("cyclic: &cycle [*cycle]")
+
+
+def test_extension_can_place_a_declared_editor_on_inputs(host, tmp_path):
+    from dataclasses import replace
+
+    from caddforge.gui import GuiEditorSpec
+
+    workbench, _ = host
+    original, extension = workbench.tools["demo/example"]
+    (tmp_path / "choose.js").write_text("export function mount() {}")
+    editor = GuiEditorSpec("choose", "Choose", "choose.js", config_fields=("source",))
+    plugin = SimpleNamespace(input_editors={})
+    workbench.tools["demo/example"] = (
+        replace(original, editors=(editor,)),
+        replace(extension, frontend_dir=str(tmp_path), plugin=plugin),
+    )
+    assert "placement" not in workbench.descriptor("demo", "example")["editors"][0]
+    plugin.input_editors["demo/example"] = "choose"
+    (declared,) = workbench.descriptor("demo", "example")["editors"]
+    assert declared["placement"] == "inputs" and declared["id"] == "choose"
+    plugin.input_editors["demo/example"] = "missing"
+    with pytest.raises(ValueError, match="Unknown input editor"):
+        workbench.descriptor("demo", "example")
+
+
+def test_extension_can_scope_previous_job_inputs_without_changing_default_ports(host):
+    from dataclasses import replace
+
+    workbench, _ = host
+    descriptor, extension = workbench.tools["demo/example"]
+    assert "previous_job" not in workbench.descriptor("demo", "example")["inputs"][0]
+    picker = {
+        "endpoint": "downloads",
+        "label": "Downloaded file",
+        "search_hint": "Find a file",
+        "linked_fields": ("threshold",),
+    }
+    mapping = {"source": picker}
+    plugin = SimpleNamespace(previous_job_inputs={"demo/example": mapping})
+    workbench.tools["demo/example"] = descriptor, replace(extension, plugin=plugin)
+    (port,) = workbench.descriptor("demo", "example")["inputs"]
+    assert port["previous_job"] == {**picker, "endpoint": "/api/v1/ext/demo/downloads"}
+    assert picker["endpoint"] == "downloads"
+    mapping["source"] = False
+    assert workbench.descriptor("demo", "example")["inputs"][0]["previous_job"] is False
+    for bad in ({"endpoint": "../elsewhere"}, {"linked_fields": ("run_directory",)},
+                {"linked_fields": ("unknown",)}):
+        mapping["source"] = {**picker, **bad}
+        with pytest.raises(ValueError, match="Invalid"):
+            workbench.descriptor("demo", "example")
+    mapping["missing"] = picker
+    with pytest.raises(ValueError, match="Unknown previous-job input"):
+        workbench.descriptor("demo", "example")
 
 
 def test_retry_reuses_a_durable_submission_intent(host, monkeypatch):
