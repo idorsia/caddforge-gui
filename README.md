@@ -67,7 +67,7 @@ plugin versions in bundle 0.30.0. The approved design lives in `design/mockup`.
   Job details include **Delete job** for terminal workflows: keep files by default
   or explicitly remove owned job directories and completed child records.
   Active or uncertain execution blocks deletion.
-- GNINA, UniDock and iDockYa publish an explicit pose manifest and share one Mol*
+- GNINA, UniDock and IDockYa publish an explicit pose manifest and share one Mol*
   viewer. Exact SDF record indices and corresponding flexible receptor states are
   required; ambiguous data is labelled rather than guessed. Original chemistry and
   coordinates remain intact. Mol* 5.11.0 is bundled locally and needs no CDN.
