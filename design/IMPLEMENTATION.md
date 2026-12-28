@@ -9,7 +9,7 @@ documentation. No release version, tag, remote push or publication was made.
 - Common light/dark shell (dark by default, preserving saved preferences), overview,
   searchable and paged jobs, tool catalog and settings.
 - Inputs → Method → Compute → Review for all six exposed tools: GNINA, UniDock,
-  iDockYa, OpenBPMD, OpenFE ABFE and OpenFE RBFE SepTop. RBFE inserts a scientific
+  IDockYa, OpenBPMD, OpenFE ABFE and OpenFE RBFE SepTop. RBFE inserts a scientific
   network step with the existing planner, node/edge inspection, editing and undo.
 - Schema-derived, complete configuration controls; model validation; YAML/JSON
   import; YAML export; browser drafts; shared Local/Slurm controls and compute profiles.

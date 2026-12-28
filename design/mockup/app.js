@@ -42,7 +42,7 @@
   const tools = {
     gnina:{name:'GNINA',category:'Docking',icon:'molecule',color:'',tag:'GPU accelerated',description:'Dock and score binding poses with convolutional neural network scoring.',method:'Docking',runName:'BRD4 · fragment screen'},
     unidock:{name:'UniDock',category:'Docking',icon:'molecule',color:'',tag:'GPU accelerated',description:'Screen ligand libraries with high-throughput, GPU-accelerated docking.',method:'Docking',runName:'BRD4 · library screen'},
-    idockya:{name:'iDockYa',category:'Docking',icon:'molecule',color:'',tag:'CPU',description:'Explore binding modes with interaction-guided molecular docking.',method:'Docking',runName:'BRD4 · interaction docking'},
+    idockya:{name:'IDockYa',category:'Docking',icon:'molecule',color:'',tag:'CPU',description:'Explore binding modes with interaction-guided molecular docking.',method:'Docking',runName:'BRD4 · interaction docking'},
     openbpmd:{name:'OpenBPMD',category:'Molecular dynamics',icon:'activity',color:'blue',tag:'GPU accelerated',description:'Evaluate binding-pose stability with metadynamics and replicate analysis.',method:'Simulation',runName:'BRD4 · pose stability'},
     abfe:{name:'OpenFE ABFE',category:'Free energy',icon:'layers',color:'purple',tag:'Multi-stage',description:'Estimate absolute binding free energies with a reproducible simulation protocol.',method:'Protocol',runName:'BRD4 · absolute free energy'},
     rbfe:{name:'OpenFE RBFE',category:'Free energy',icon:'network',color:'purple',tag:'Network workflow',description:'Plan ligand transformations and compare relative binding free energies.',method:'Protocol',runName:'BRD4 · lead series'},
